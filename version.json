@@ -1,12 +1,12 @@
 {
-  "versionCode": 8,
-  "versionName": "1.0.8",
-  "latestVersion": "1.0.8",
-  "fileName": "Snap30-v1.0.8-signed.apk",
-  "apkUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.8/Snap30-v1.0.8-signed.apk",
-  "downloadUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.8/Snap30-v1.0.8-signed.apk",
+  "versionCode": 10,
+  "versionName": "1.0.10",
+  "latestVersion": "1.0.10",
+  "fileName": "Snap30-v1.0.10-signed.apk",
+  "apkUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.10/Snap30-v1.0.10-signed.apk",
+  "downloadUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.10/Snap30-v1.0.10-signed.apk",
   "size": 2788057,
-  "sha256": "85663cb9f003f0b08ad21b7484e96eb9816096fd40c0c18feb418325251bc304",
-  "releaseNotes": "- Add files via upload\n- Add files via upload\n- Add files via upload\n- Add files via upload\n- Add .gitignore file with common exclusions\n- Add files via upload\n- Create build-apk.yml for Snap30 release process\n- Initial commit",
+  "sha256": "1ff59468ae69dd8ad8e33cdbb5a305fa3e2fabf751f7f580a33e027f19e64526",
+  "releaseNotes": "- Add files via upload\n- chore: kemaskini version.json ke v1.0.8 (build 8) [skip ci]",
   "updatedAt": "2026-11-28"
 }
