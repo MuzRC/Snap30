@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -66,8 +67,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.muz.snap30.data.FormatUtils
@@ -99,6 +102,7 @@ fun PreviewConfirmScreen(
     var scale by remember(preview.previewBitmap) { mutableFloatStateOf(1f) }
     var offset by remember(preview.previewBitmap) { mutableStateOf(Offset.Zero) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showRawOcrText by remember(preview.ocrResult) { mutableStateOf(false) }
     var peekConflictFile by remember { mutableStateOf<Pair<LocalDate, File>?>(null) }
 
     val eval = preview.evaluation
@@ -125,7 +129,6 @@ fun PreviewConfirmScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Bar Atas Pratonton
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -154,7 +157,6 @@ fun PreviewConfirmScreen(
                 }
             }
 
-            // Kawasan Gambar Zoom Penuh
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,7 +212,6 @@ fun PreviewConfirmScreen(
                 }
             }
 
-            // Panel Bawah: Penapis + Catatan 1-Baris + Kad Semakan Tarikh OCR
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -218,7 +219,6 @@ fun PreviewConfirmScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Bar Penapis 1-Baris + Pilih Tarikh Manual
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -248,7 +248,6 @@ fun PreviewConfirmScreen(
                     )
                 }
 
-                // Catatan 1-Baris (Pilihan)
                 OutlinedTextField(
                     value = preview.note,
                     onValueChange = onNoteChange,
@@ -259,7 +258,6 @@ fun PreviewConfirmScreen(
                     textStyle = MaterialTheme.typography.bodySmall
                 )
 
-                // Kad Semakan Tarikh Tulisan Tangan (OCR + Keratan Zoom)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -321,7 +319,6 @@ fun PreviewConfirmScreen(
                                 }
                             }
 
-                            // Keratan Zoom Tulisan Tangan Tarikh (Bukti Rujukan Mata)
                             val crop = preview.ocrResult?.dateCropBitmap
                             if (crop != null) {
                                 Row(
@@ -358,7 +355,47 @@ fun PreviewConfirmScreen(
                                 }
                             }
 
-                            // Butang Jeling Gambar Sedia Ada jika berlaku konflik tarikh
+                            // Pautan diagnostik ringkas: lihat teks sebenar yang dibaca oleh OCR
+                            val rawOcr = preview.ocrResult?.fullRecognizedText.orEmpty()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = { showRawOcrText = !showRawOcrText },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.TextSnippet,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (showRawOcrText) "Sembunyi Teks OCR" else "Lihat Teks OCR",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+
+                            if (showRawOcrText) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = rawOcr.ifBlank { "(Tiada teks dikesan oleh ML Kit pada gambar ini)" }
+                                            .take(450),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        lineHeight = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(8.dp)
+                                    )
+                                }
+                            }
+
                             if (eval.existingConflictDate != null && eval.existingConflictFile != null) {
                                 val conflictLabel = eval.existingConflictDate.format(
                                     DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ENGLISH)
@@ -381,7 +418,6 @@ fun PreviewConfirmScreen(
                                 }
                             }
 
-                            // Butang Tindakan Simpan Ikut Keputusan Logik Tarikh
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 eval.saveOptions.forEach { option ->
                                     if (option.isPrimary) {
@@ -431,7 +467,6 @@ fun PreviewConfirmScreen(
         }
     }
 
-    // Pemilih Tarikh Manual (Material 3 DatePickerDialog)
     if (showDatePicker) {
         val initialMillis = (preview.manualOverrideDate ?: eval.recommendedSaveDate)
             .atStartOfDay(ZoneOffset.UTC)
@@ -465,7 +500,6 @@ fun PreviewConfirmScreen(
         }
     }
 
-    // Dialog Jeling Gambar Sedia Ada (Konflik Tarikh)
     peekConflictFile?.let { (conflictDate, conflictFile) ->
         ConflictImagePeekDialog(
             date = conflictDate,

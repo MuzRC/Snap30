@@ -42,17 +42,10 @@ data class CompressedImageResult(
  * Enjin pemprosesan & mampatan gambar native Android (ImageDecoder + Skia / libjpeg-turbo).
  * Mengurus nyahkod selamat untuk URI Photo Picker Android 13+ (picker_get_content),
  * format HEIC/HEIF/WebP/AVIF/JPEG/PNG, pembetulan orientasi EXIF, 3 penapis dokumen,
- * pra-proses kontras tinggi untuk OCR tulisan tangan, serta gabung banyak hari ke 1 PDF.
+ * pra-proses gelapkan dakwat pen untuk OCR tulisan tangan, serta gabung banyak hari ke 1 PDF.
  */
 object ImageCompressor {
 
-    /**
-     * Baca Uri gambar dari ML Kit atau Photo Picker/Galeri dengan selamat:
-     * 1) Salin aliran URI sekali sahaja ke fail sementara boleh-cari (elak isu bacaan berulang
-     *    pada content://media/picker_get_content/... Android 13+).
-     * 2) Nyahkod menggunakan ImageDecoder (API 28+, sokong HEIC/WebP/AVIF & auto-EXIF, mod software).
-     * 3) Sandaran terus via ImageDecoder(contentResolver, uri) & BitmapFactory.decodeFile + EXIF.
-     */
     fun decodeNormalizedBitmap(
         context: Context,
         uri: Uri,
@@ -70,7 +63,6 @@ object ImageCompressor {
         }
 
         try {
-            // Laluan 1 (Terbaik untuk Android 9–15 / API 28+): ImageDecoder daripada fail tempatan
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && localFile != null && localFile.length() > 0L) {
                 val bmp = runCatching {
                     decodeWithImageDecoder(ImageDecoder.createSource(localFile), maxDimensionPx)
@@ -80,7 +72,6 @@ object ImageCompressor {
                 if (bmp != null) return bmp
             }
 
-            // Laluan 2 (Android 9+): ImageDecoder terus daripada ContentResolver (transcode Photo Picker)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val bmp = runCatching {
                     decodeWithImageDecoder(ImageDecoder.createSource(resolver, uri), maxDimensionPx)
@@ -90,7 +81,6 @@ object ImageCompressor {
                 if (bmp != null) return bmp
             }
 
-            // Laluan 3 (Sandaran universal / API 26-27): BitmapFactory.decodeFile + EXIF atas fail boleh-cari
             if (localFile != null && localFile.length() > 0L) {
                 val bmp = runCatching {
                     decodeWithBitmapFactoryFile(localFile, maxDimensionPx)
@@ -100,7 +90,6 @@ object ImageCompressor {
                 if (bmp != null) return bmp
             }
 
-            // Rekod butiran diagnostik lengkap ke Error Log supaya senang dikesan jika format pelik
             val copiedBytes = localFile?.length() ?: -1L
             val magicHex = localFile?.takeIf { it.exists() && it.length() > 0L }?.let { readMagicHex(it) } ?: "-"
             AppErrorLogger.logError(
@@ -123,7 +112,6 @@ object ImageCompressor {
         val tmpDir = File(context.cacheDir, "decode_tmp").apply { mkdirs() }
         val tmpFile = File(tmpDir, "src_${System.currentTimeMillis()}.img")
 
-        // Cubaan A: openInputStream
         val copiedViaStream = runCatching {
             resolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tmpFile, false).use { output ->
@@ -138,7 +126,6 @@ object ImageCompressor {
 
         if (copiedViaStream) return tmpFile
 
-        // Cubaan B: openFileDescriptor (sandaran OEM untuk Photo Picker / FUSE)
         val copiedViaFd = runCatching {
             resolver.openFileDescriptor(uri, "r")?.use { pfd ->
                 FileInputStream(pfd.fileDescriptor).use { input ->
@@ -167,7 +154,6 @@ object ImageCompressor {
             throw UnsupportedOperationException("ImageDecoder memerlukan API 28+")
         }
         val decoded = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            // Wajib ALLOCATOR_SOFTWARE supaya serasi dengan Canvas, penapis warna & ML Kit
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.isMutableRequired = false
 
@@ -182,7 +168,6 @@ object ImageCompressor {
             }
         }
 
-        // Pastikan sentiasa format ARGB_8888 (elak RGBA_F16 / HDR / RGB_565 ganggu ML Kit & Canvas)
         return if (decoded.config != Bitmap.Config.ARGB_8888) {
             val converted = decoded.copy(Bitmap.Config.ARGB_8888, false)
             decoded.recycle()
@@ -212,7 +197,6 @@ object ImageCompressor {
             }
             BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
         } else {
-            // Sandaran terus jika inJustDecodeBounds pulangkan -1
             val directOpts = BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
@@ -248,10 +232,6 @@ object ImageCompressor {
         }.getOrDefault("-")
     }
 
-    /**
-     * Hasilkan bitmap berpenapis + jujukan bait JPEG mampat serentak
-     * supaya skrin pratonton dapat papar saiz fail sebenar sebelum disimpan.
-     */
     fun prepareCompressedPreview(
         sourceBitmap: Bitmap,
         quality: CompressQuality,
@@ -276,17 +256,30 @@ object ImageCompressor {
     }
 
     /**
-     * Pra-proses salinan sementara kontras tinggi (kelabu tajam) untuk membantu
-     * ML Kit membaca tarikh tulisan tangan dan memudarkan garisan borang.
+     * Pra-proses khas tulisan tangan untuk OCR:
+     * Gelapkan sedikit dakwat pen (termasuk pen biru nipis) tanpa memudarkannya ke putih.
      */
     fun createOcrContrastBitmap(sourceBitmap: Bitmap): Bitmap {
-        val scaled = resizeIfNeeded(sourceBitmap, 1800)
+        return createOcrDarkInkBitmap(sourceBitmap, maxDimensionPx = 2200)
+    }
+
+    fun createOcrDarkInkBitmap(sourceBitmap: Bitmap, maxDimensionPx: Int = 2200): Bitmap {
+        val scaled = resizeIfNeeded(sourceBitmap, maxDimensionPx)
         val out = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
 
-        val satMatrix = ColorMatrix().apply { setSaturation(0f) }
-        val contrast = 1.65f
-        val translate = (-0.5f * contrast + 0.5f) * 255f + 16f
+        // Gunakan pemberat saluran merah lebih tinggi supaya dakwat pen BIRU kelihatan jauh lebih gelap & jelas
+        val blueInkToDarkGray = ColorMatrix(
+            floatArrayOf(
+                0.55f, 0.35f, 0.10f, 0f, 0f,
+                0.55f, 0.35f, 0.10f, 0f, 0f,
+                0.55f, 0.35f, 0.10f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        // Kontras sederhana + sedikit gelapkan midtone (-18f) supaya garisan pen halus tidak hilang
+        val contrast = 1.42f
+        val translate = (-0.5f * contrast + 0.5f) * 255f - 18f
         val contrastMatrix = ColorMatrix(
             floatArrayOf(
                 contrast, 0f, 0f, 0f, translate,
@@ -295,10 +288,10 @@ object ImageCompressor {
                 0f, 0f, 0f, 1f, 0f
             )
         )
-        satMatrix.postConcat(contrastMatrix)
+        blueInkToDarkGray.postConcat(contrastMatrix)
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(satMatrix)
+            colorFilter = ColorMatrixColorFilter(blueInkToDarkGray)
         }
         canvas.drawBitmap(scaled, 0f, 0f, paint)
         if (scaled !== sourceBitmap) {
@@ -308,11 +301,34 @@ object ImageCompressor {
     }
 
     /**
-     * Penapis warna dokumen:
-     * - ASAL: warna penuh tanpa ubah suai
-     * - JELAS: naikkan kontras & cerahkan latar kertas, kekalkan warna dakwat
-     * - HITAM_PUTIH: skala kelabu kontras tinggi (saiz JPEG paling kecil & teks tajam)
+     * Potong jalur mendatar (contoh: bahagian atas 45% atau bawah 35% borang) dan besarkan
+     * supaya tulisan tangan kecil menjadi 1.5x-2x lebih besar untuk dibaca oleh ML Kit.
      */
+    fun createUpscaledBandBitmap(
+        sourceBitmap: Bitmap,
+        topFraction: Float,
+        bottomFraction: Float,
+        targetWidthPx: Int = 2200
+    ): Pair<Bitmap, Int> {
+        val yStart = (sourceBitmap.height * topFraction).roundToInt().coerceIn(0, (sourceBitmap.height - 2).coerceAtLeast(0))
+        val yEnd = (sourceBitmap.height * bottomFraction).roundToInt().coerceIn(yStart + 1, sourceBitmap.height)
+        val bandH = (yEnd - yStart).coerceAtLeast(1)
+
+        val cropped = Bitmap.createBitmap(sourceBitmap, 0, yStart, sourceBitmap.width, bandH)
+        if (cropped.width >= targetWidthPx) {
+            return cropped to yStart
+        }
+
+        val scale = (targetWidthPx.toFloat() / cropped.width.toFloat()).coerceAtMost(2.2f)
+        val newW = (cropped.width * scale).roundToInt().coerceAtLeast(1)
+        val newH = (cropped.height * scale).roundToInt().coerceAtLeast(1)
+        val upscaled = Bitmap.createScaledBitmap(cropped, newW, newH, true)
+        if (upscaled !== cropped) {
+            cropped.recycle()
+        }
+        return upscaled to yStart
+    }
+
     fun applyDocumentFilter(source: Bitmap, mode: ImageFilterMode): Bitmap {
         if (mode == ImageFilterMode.ASAL) {
             return source.copy(Bitmap.Config.ARGB_8888, false)
@@ -359,10 +375,6 @@ object ImageCompressor {
         return out
     }
 
-    /**
-     * Gabungkan beberapa rekod gambar pilihan (mod tekan lama di grid)
-     * menjadi 1 fail PDF A4 tunggal yang ringan untuk dikongsi terus ke WhatsApp / emel.
-     */
     fun buildMultiDayPdf(
         records: List<ScanRecord>,
         repository: ScanRepository,
