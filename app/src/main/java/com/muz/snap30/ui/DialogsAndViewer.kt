@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,6 +83,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -93,11 +98,13 @@ import com.muz.snap30.data.FormatUtils
 import com.muz.snap30.data.ScanRecord
 import com.muz.snap30.data.ScanRepository
 import com.muz.snap30.data.StorageSummary
+import com.muz.snap30.engine.AiKeyTestResult
 import com.muz.snap30.engine.ImageCompressor
 import com.muz.snap30.ui.theme.SnapColors
 import com.muz.snap30.updater.RemoteUpdateInfo
 import com.muz.snap30.updater.UpdateCheckResult
 import com.muz.snap30.updater.UpdateDownloadState
+import com.muz.snap30.viewmodel.AiKeyTestUiState
 import com.muz.snap30.viewmodel.UpdateCheckUiState
 import com.muz.snap30.worker.PermissionHealthStatus
 import kotlinx.coroutines.Dispatchers
@@ -503,12 +510,16 @@ fun SettingsSheet(
     permissionHealth: PermissionHealthStatus,
     errorLogCount: Int,
     errorLogSizeBytes: Long,
+    aiKeyTestState: AiKeyTestUiState,
     updateCheckState: UpdateCheckUiState,
     updateDownloadState: UpdateDownloadState,
     onQualityChange: (CompressQuality) -> Unit,
     onThemeChange: (AppThemeMode) -> Unit,
     onReminderToggle: (Boolean) -> Unit,
     onBiometricToggle: (Boolean) -> Unit,
+    onSaveGeminiApiKey: (String) -> Unit,
+    onAutoAiFallbackToggle: (Boolean) -> Unit,
+    onTestGeminiApiKey: (String) -> Unit,
     onRequestNotification: () -> Unit,
     onRequestExactAlarm: () -> Unit,
     onRequestBatteryOpt: () -> Unit,
@@ -522,6 +533,9 @@ fun SettingsSheet(
     onInstallReadyApk: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var apiKeyDraft by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
+    var showApiKey by remember { mutableStateOf(false) }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -537,7 +551,139 @@ fun SettingsSheet(
                 fontWeight = FontWeight.Bold
             )
 
-            // 1. Kualiti Compress
+            // 1. Bantuan AI Tulisan Tangan (Google AI Studio — Mod Hibrid)
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Bantuan AI Tulisan Tangan (Hibrid)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Text(
+                        text = "OCR offline tetap jalan dahulu. Kunci Google AI Studio (percuma di aistudio.google.com/apikey) disimpan hanya dalam telefon ini dan dipanggil bila OCR gagal atau bila anda tekan Bantu Baca (AI).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedTextField(
+                        value = apiKeyDraft,
+                        onValueChange = { apiKeyDraft = it.trim() },
+                        label = { Text("Google AI Studio API Key", style = MaterialTheme.typography.labelSmall) },
+                        placeholder = { Text("AIzaSy...", style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showApiKey = !showApiKey }) {
+                                Icon(
+                                    imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showApiKey) "Sembunyi" else "Tunjuk"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onSaveGeminiApiKey(apiKeyDraft) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Simpan Key")
+                        }
+                        OutlinedButton(
+                            onClick = { onTestGeminiApiKey(apiKeyDraft) },
+                            enabled = apiKeyDraft.length >= 16 && aiKeyTestState !is AiKeyTestUiState.Testing,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            if (aiKeyTestState is AiKeyTestUiState.Testing) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Menguji...")
+                            } else {
+                                Text("Uji Sambungan")
+                            }
+                        }
+                    }
+
+                    when (aiKeyTestState) {
+                        is AiKeyTestUiState.Done -> {
+                            when (val res = aiKeyTestState.result) {
+                                is AiKeyTestResult.Ok -> {
+                                    Text(
+                                        text = "Berjaya! Kunci API aktif (Model: ${res.modelUsed}).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SnapColors.GreenOk,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                is AiKeyTestResult.Error -> {
+                                    Text(
+                                        text = res.message,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SnapColors.RedWarning
+                                    )
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Auto-AI bila OCR offline gagal",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Panggil Gemini secara automatik hanya jika tarikh tidak terbaca offline.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoAiFallbackEnabled,
+                            onCheckedChange = onAutoAiFallbackToggle,
+                            enabled = settings.hasGeminiApiKey
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 2. Kualiti Compress
             Text("Kualiti Compress (JPEG)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CompressQuality.entries.forEach { q ->
@@ -551,7 +697,7 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // 2. Peringatan Pagi & Kesihatan Peringatan
+            // 3. Peringatan Pagi & Kesihatan Peringatan
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -585,7 +731,7 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // 3. Kunci Biometrik & Tema
+            // 4. Kunci Biometrik & Tema
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -616,7 +762,7 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // 4. Storan & Backup ZIP
+            // 5. Storan & Backup ZIP
             Text(
                 text = "Arkib Private (${summary.totalCount} gambar • ${FormatUtils.formatFileSize(summary.totalBytes)})",
                 style = MaterialTheme.typography.labelLarge,
@@ -644,7 +790,7 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // 5. Diagnostik & Log Ralat (Error Log)
+            // 6. Diagnostik & Log Ralat (Error Log)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -678,7 +824,7 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // 6. Kemaskini Manual dari GitHub Releases (MuzRC/Snap30)
+            // 7. Kemaskini Manual dari GitHub Releases (MuzRC/Snap30)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -849,7 +995,6 @@ fun ErrorLogDialog(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // Bar Atas Log Ralat
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 1.dp
@@ -881,7 +1026,6 @@ fun ErrorLogDialog(
                     }
                 }
 
-                // Kandungan Log
                 if (snapshot.entriesNewestFirst.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -906,7 +1050,7 @@ fun ErrorLogDialog(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Semua ralat (OCR, Scan, Storan, Peringatan, Updater & Crash) akan direkodkan secara automatik di sini.",
+                                text = "Semua ralat (OCR, AI, Scan, Storan, Peringatan, Updater & Crash) akan direkodkan secara automatik di sini.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -955,7 +1099,6 @@ fun ErrorLogDialog(
                     }
                 }
 
-                // Bar Tindakan Bawah (Salin, Kongsi .txt, Padam)
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 2.dp

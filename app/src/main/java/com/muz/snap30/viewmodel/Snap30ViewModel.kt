@@ -17,6 +17,9 @@ import com.muz.snap30.data.ScanRecord
 import com.muz.snap30.data.ScanRepository
 import com.muz.snap30.data.SettingsStore
 import com.muz.snap30.data.StorageSummary
+import com.muz.snap30.engine.AiDateReadOutcome
+import com.muz.snap30.engine.AiDateReader
+import com.muz.snap30.engine.AiKeyTestResult
 import com.muz.snap30.engine.DateCheckEvaluation
 import com.muz.snap30.engine.DateCheckLogic
 import com.muz.snap30.engine.DateOcrEngine
@@ -57,16 +60,25 @@ data class PendingScanPreview(
     val ocrResult: DateOcrResult?,
     val evaluation: DateCheckEvaluation,
     val isAnalyzingOcr: Boolean,
+    val isAnalyzingAi: Boolean = false,
     val isReprocessing: Boolean,
     val isSaving: Boolean,
     val note: String = "",
-    val manualOverrideDate: LocalDate? = null
+    val manualOverrideDate: LocalDate? = null,
+    val ocrSourceLabel: String = "OCR Offline",
+    val aiErrorMessage: String? = null
 )
 
 sealed interface UpdateCheckUiState {
     data object Idle : UpdateCheckUiState
     data object Checking : UpdateCheckUiState
     data class Done(val result: UpdateCheckResult) : UpdateCheckUiState
+}
+
+sealed interface AiKeyTestUiState {
+    data object Idle : AiKeyTestUiState
+    data object Testing : AiKeyTestUiState
+    data class Done(val result: AiKeyTestResult) : AiKeyTestUiState
 }
 
 class Snap30ViewModel(application: Application) : AndroidViewModel(application) {
@@ -132,6 +144,9 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _updateCheckState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
     val updateCheckState: StateFlow<UpdateCheckUiState> = _updateCheckState.asStateFlow()
+
+    private val _aiKeyTestState = MutableStateFlow<AiKeyTestUiState>(AiKeyTestUiState.Idle)
+    val aiKeyTestState: StateFlow<AiKeyTestUiState> = _aiKeyTestState.asStateFlow()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -242,7 +257,8 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _isDecodingScan.value = true
             try {
-                val quality = settings.value.compressQuality
+                val cfg = settings.value
+                val quality = cfg.compressQuality
                 val sourceBmp = withContext(Dispatchers.IO) {
                     ImageCompressor.decodeNormalizedBitmap(appContext, uri, maxDimensionPx = 2200)
                 }
@@ -270,25 +286,29 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                     ocrResult = null,
                     evaluation = initialEval,
                     isAnalyzingOcr = true,
+                    isAnalyzingAi = false,
                     isReprocessing = false,
-                    isSaving = false
+                    isSaving = false,
+                    ocrSourceLabel = "OCR Offline",
+                    aiErrorMessage = null
                 )
 
-                // Jalankan OCR auto-orientasi 4-arah (0°, 90°, 270°, 180°)
+                // Fasa 1 Hibrid: Jalankan ML Kit OCR Offline dulu (jimat kuota & pantas)
                 val ocrResult = DateOcrEngine.detectDate(sourceBmp, today)
+                val targetFromSlot = preferredTargetDate
+                preferredTargetDate = null
+
                 val evaluation = when {
                     ocrResult.detectedDate != null ->
                         DateCheckLogic.evaluate(ocrResult.detectedDate, repository, today)
-                    preferredTargetDate != null ->
-                        DateCheckLogic.evaluateManualSelection(preferredTargetDate!!, repository, today)
+                    targetFromSlot != null ->
+                        DateCheckLogic.evaluateManualSelection(targetFromSlot, repository, today)
                     else ->
                         DateCheckLogic.evaluate(null, repository, today)
                 }
-                preferredTargetDate = null
 
-                // Jika dokumen dikesan melintang/mengiring (90°, 180°, 270°), auto-tegakkan pratonton supaya kemas disimpan
                 val detectedRot = ocrResult.detectedRotationDegrees
-                if (detectedRot != 0) {
+                val activeSourceBmp = if (detectedRot != 0) {
                     val rotatedSrc = withContext(Dispatchers.Default) {
                         ImageCompressor.rotateBitmap(sourceBmp, detectedRot)
                     }
@@ -304,14 +324,23 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                         imageHeight = rotatedComp.height,
                         ocrResult = ocrResult,
                         evaluation = evaluation,
-                        isAnalyzingOcr = false
+                        isAnalyzingOcr = false,
+                        ocrSourceLabel = "OCR Offline"
                     )
+                    rotatedSrc
                 } else {
                     _pendingPreview.value = _pendingPreview.value?.copy(
                         ocrResult = ocrResult,
                         evaluation = evaluation,
-                        isAnalyzingOcr = false
+                        isAnalyzingOcr = false,
+                        ocrSourceLabel = "OCR Offline"
                     )
+                    sourceBmp
+                }
+
+                // Fasa 2 Hibrid: Jika OCR offline gagal kesan tarikh & kunci Google AI Studio wujud + Auto-AI aktif
+                if (ocrResult.detectedDate == null && cfg.hasGeminiApiKey && cfg.autoAiFallbackEnabled) {
+                    runAiDateAssistInternal(activeSourceBmp, today)
                 }
             } catch (e: Exception) {
                 AppErrorLogger.logError("IMAGE", "Ralat memproses gambar yang baru discan/diimport.", e)
@@ -323,8 +352,106 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Pusing gambar pratonton 90 darjah mengikut arah jam (manual oleh pengguna).
+     * Panggilan manual butang "Bantu Baca (AI)" pada skrin pratonton.
      */
+    fun requestManualAiDateAssist() {
+        val current = _pendingPreview.value ?: return
+        if (current.isAnalyzingAi || current.isAnalyzingOcr || current.isSaving) return
+
+        val cfg = settings.value
+        if (!cfg.hasGeminiApiKey) {
+            showMessage("Sila masukkan kunci API Google AI Studio percuma dalam Tetapan dahulu.")
+            return
+        }
+
+        viewModelScope.launch {
+            runAiDateAssistInternal(current.sourceBitmap, LocalDate.now())
+        }
+    }
+
+    private suspend fun runAiDateAssistInternal(bitmapForAi: Bitmap, today: LocalDate) {
+        val currentBefore = _pendingPreview.value ?: return
+        val apiKey = settings.value.geminiApiKey
+        if (apiKey.isBlank()) return
+
+        _pendingPreview.value = currentBefore.copy(
+            isAnalyzingAi = true,
+            aiErrorMessage = null
+        )
+
+        when (val outcome = AiDateReader.detectDateWithAi(bitmapForAi, apiKey, today)) {
+            is AiDateReadOutcome.Success -> {
+                val ai = outcome.data
+                val latest = _pendingPreview.value ?: return
+
+                var updatedSource = latest.sourceBitmap
+                var updatedPreviewBmp = latest.previewBitmap
+                var updatedBytes = latest.jpegBytes
+                var updatedW = latest.imageWidth
+                var updatedH = latest.imageHeight
+
+                if (ai.rotateClockwiseDegrees != 0) {
+                    val rotatedSrc = withContext(Dispatchers.Default) {
+                        ImageCompressor.rotateBitmap(latest.sourceBitmap, ai.rotateClockwiseDegrees)
+                    }
+                    val rotatedComp = withContext(Dispatchers.Default) {
+                        ImageCompressor.prepareCompressedPreview(rotatedSrc, latest.quality, latest.filterMode)
+                    }
+                    updatedSource = rotatedSrc
+                    updatedPreviewBmp = rotatedComp.previewBitmap
+                    updatedBytes = rotatedComp.jpegBytes
+                    updatedW = rotatedComp.width
+                    updatedH = rotatedComp.height
+                }
+
+                val prevOcrText = latest.ocrResult?.fullRecognizedText.orEmpty()
+                val combinedDiagText = buildString {
+                    append(ai.rawSummary)
+                    if (prevOcrText.isNotBlank()) {
+                        append("\n\n")
+                        append(prevOcrText)
+                    }
+                }
+
+                val mergedOcr = DateOcrResult(
+                    detectedDate = ai.detectedDate,
+                    rawMatchedText = ai.rawDateText ?: ai.detectedDate?.toString(),
+                    allDetectedDates = listOfNotNull(ai.detectedDate),
+                    dateCropBitmap = latest.ocrResult?.dateCropBitmap,
+                    fullRecognizedText = combinedDiagText,
+                    isNearKeyword = true,
+                    detectedRotationDegrees = ai.rotateClockwiseDegrees
+                )
+
+                val newEval = DateCheckLogic.evaluate(ai.detectedDate, repository, today)
+
+                _pendingPreview.value = latest.copy(
+                    sourceBitmap = updatedSource,
+                    previewBitmap = updatedPreviewBmp,
+                    jpegBytes = updatedBytes,
+                    imageWidth = updatedW,
+                    imageHeight = updatedH,
+                    ocrResult = mergedOcr,
+                    evaluation = newEval,
+                    isAnalyzingAi = false,
+                    manualOverrideDate = null,
+                    ocrSourceLabel = "AI Gemini (${ai.modelUsed})",
+                    aiErrorMessage = if (ai.detectedDate == null) {
+                        "AI tidak menemui haribulan yang jelas pada borang ini."
+                    } else null
+                )
+            }
+
+            is AiDateReadOutcome.Failure -> {
+                val latest = _pendingPreview.value ?: return
+                _pendingPreview.value = latest.copy(
+                    isAnalyzingAi = false,
+                    aiErrorMessage = outcome.userMessage
+                )
+            }
+        }
+    }
+
     fun rotatePreview90() {
         val current = _pendingPreview.value ?: return
         if (current.isReprocessing || current.isSaving) return
@@ -568,6 +695,32 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
             if (enabled) "Kunci App (Cap Jari / PIN) diaktifkan."
             else "Kunci App dimatikan."
         )
+    }
+
+    fun setGeminiApiKey(apiKey: String) {
+        val clean = apiKey.trim()
+        settingsStore.setGeminiApiKey(clean)
+        _aiKeyTestState.value = AiKeyTestUiState.Idle
+        showMessage(
+            if (clean.isNotBlank()) "Kunci API Google AI Studio disimpan di telefon."
+            else "Kunci API Google AI Studio dipadam."
+        )
+    }
+
+    fun setAutoAiFallbackEnabled(enabled: Boolean) {
+        settingsStore.setAutoAiFallbackEnabled(enabled)
+    }
+
+    fun testGeminiApiKey(apiKey: String) {
+        val clean = apiKey.trim()
+        if (clean.isNotBlank()) {
+            settingsStore.setGeminiApiKey(clean)
+        }
+        viewModelScope.launch {
+            _aiKeyTestState.value = AiKeyTestUiState.Testing
+            val res = AiDateReader.testApiKey(clean)
+            _aiKeyTestState.value = AiKeyTestUiState.Done(res)
+        }
     }
 
     fun checkForUpdateManual() {

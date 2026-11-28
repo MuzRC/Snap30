@@ -114,6 +114,7 @@ class MainActivity : AppCompatActivity() {
             val showSettingsSheet by viewModel.showSettingsSheet.collectAsState()
             val showErrorLogDialog by viewModel.showErrorLogDialog.collectAsState()
             val errorLogSnapshot by viewModel.errorLogSnapshot.collectAsState()
+            val aiKeyTestState by viewModel.aiKeyTestState.collectAsState()
             val updateCheckState by viewModel.updateCheckState.collectAsState()
             val updateDownloadState by viewModel.updateDownloadState.collectAsState()
             val snackbarMessage by viewModel.snackbarMessage.collectAsState()
@@ -157,74 +158,77 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
 
-                    pendingPreview != null -> {
-                        PreviewConfirmScreen(
-                            preview = pendingPreview!!,
-                            onSelectFilter = { viewModel.applyPreviewFilter(it) },
-                            onRotate90 = { viewModel.rotatePreview90() },
-                            onNoteChange = { viewModel.updatePreviewNote(it) },
-                            onSelectManualDate = { viewModel.selectManualDateInPreview(it) },
-                            onConfirmSave = { targetDate -> viewModel.confirmSavePreview(targetDate) },
-                            onRescan = {
-                                viewModel.discardPreview()
-                                launchDocumentScanner(null)
-                            },
-                            onCancel = { viewModel.discardPreview() }
-                        )
-                    }
-
                     else -> {
-                        HomeScreen(
-                            records = records,
-                            advanceRecords = advanceRecords,
-                            summary = summary,
-                            settings = settings,
-                            permissionHealth = health,
-                            selectedDates = selectedDates,
-                            isDecodingScan = isDecodingScan,
-                            updateDownloadState = updateDownloadState,
-                            repository = viewModel.repository,
-                            snackbarHostState = snackbarHostState,
-                            onScanClick = { targetDate -> launchDocumentScanner(targetDate) },
-                            onImportClick = { launchGalleryImport() },
-                            onRecordTap = { rec -> viewModel.openRecordViewer(rec) },
-                            onRecordLongPress = { date -> viewModel.toggleDateSelection(date) },
-                            onClearSelection = { viewModel.clearDateSelection() },
-                            onShareSelectedImages = {
-                                shareMultipleImages(selectedDates, records)
-                                viewModel.clearDateSelection()
-                            },
-                            onShareSelectedPdf = {
-                                viewModel.buildCombinedPdfForShare(selectedDates) { pdfFile ->
-                                    shareSingleFile(pdfFile, "application/pdf", "Kongsi PDF Gabungan Snap30")
-                                }
-                            },
-                            onOpenExpiredClick = { viewModel.openExpiredSheet(true) },
-                            onOpenSettingsClick = { viewModel.openSettingsSheet(true) },
-                            onInstallReadyApk = { path -> launchApkInstaller(File(path)) }
-                        )
-
-                        viewingRecord?.let { rec ->
-                            RecordViewerDialog(
-                                record = rec,
-                                file = viewModel.repository.getFileForRecord(rec),
-                                onTogglePin = { viewModel.togglePin(rec.localDate) },
-                                onUpdateNote = { note -> viewModel.updateRecordNote(rec.localDate, note) },
-                                onShare = {
-                                    shareSingleFile(
-                                        file = viewModel.repository.getFileForRecord(rec),
-                                        mimeType = "image/jpeg",
-                                        chooserTitle = "Kongsi Dokumen ${rec.formattedDisplayDate()}"
-                                    )
+                        if (pendingPreview != null) {
+                            PreviewConfirmScreen(
+                                preview = pendingPreview!!,
+                                hasAiKey = settings.hasGeminiApiKey,
+                                onSelectFilter = { viewModel.applyPreviewFilter(it) },
+                                onRotate90 = { viewModel.rotatePreview90() },
+                                onRunAiAssist = { viewModel.requestManualAiDateAssist() },
+                                onOpenAiSettings = { viewModel.openSettingsSheet(true) },
+                                onNoteChange = { viewModel.updatePreviewNote(it) },
+                                onSelectManualDate = { viewModel.selectManualDateInPreview(it) },
+                                onConfirmSave = { targetDate -> viewModel.confirmSavePreview(targetDate) },
+                                onRescan = {
+                                    viewModel.discardPreview()
+                                    launchDocumentScanner(null)
                                 },
-                                onRescanReplace = {
-                                    val dateToReplace = rec.localDate
-                                    viewModel.openRecordViewer(null)
-                                    launchDocumentScanner(dateToReplace)
-                                },
-                                onDelete = { viewModel.deleteSingleRecord(rec.localDate) },
-                                onDismiss = { viewModel.openRecordViewer(null) }
+                                onCancel = { viewModel.discardPreview() }
                             )
+                        } else {
+                            HomeScreen(
+                                records = records,
+                                advanceRecords = advanceRecords,
+                                summary = summary,
+                                settings = settings,
+                                permissionHealth = health,
+                                selectedDates = selectedDates,
+                                isDecodingScan = isDecodingScan,
+                                updateDownloadState = updateDownloadState,
+                                repository = viewModel.repository,
+                                snackbarHostState = snackbarHostState,
+                                onScanClick = { targetDate -> launchDocumentScanner(targetDate) },
+                                onImportClick = { launchGalleryImport() },
+                                onRecordTap = { rec -> viewModel.openRecordViewer(rec) },
+                                onRecordLongPress = { date -> viewModel.toggleDateSelection(date) },
+                                onClearSelection = { viewModel.clearDateSelection() },
+                                onShareSelectedImages = {
+                                    shareMultipleImages(selectedDates, records)
+                                    viewModel.clearDateSelection()
+                                },
+                                onShareSelectedPdf = {
+                                    viewModel.buildCombinedPdfForShare(selectedDates) { pdfFile ->
+                                        shareSingleFile(pdfFile, "application/pdf", "Kongsi PDF Gabungan Snap30")
+                                    }
+                                },
+                                onOpenExpiredClick = { viewModel.openExpiredSheet(true) },
+                                onOpenSettingsClick = { viewModel.openSettingsSheet(true) },
+                                onInstallReadyApk = { path -> launchApkInstaller(File(path)) }
+                            )
+
+                            viewingRecord?.let { rec ->
+                                RecordViewerDialog(
+                                    record = rec,
+                                    file = viewModel.repository.getFileForRecord(rec),
+                                    onTogglePin = { viewModel.togglePin(rec.localDate) },
+                                    onUpdateNote = { note -> viewModel.updateRecordNote(rec.localDate, note) },
+                                    onShare = {
+                                        shareSingleFile(
+                                            file = viewModel.repository.getFileForRecord(rec),
+                                            mimeType = "image/jpeg",
+                                            chooserTitle = "Kongsi Dokumen ${rec.formattedDisplayDate()}"
+                                        )
+                                    },
+                                    onRescanReplace = {
+                                        val dateToReplace = rec.localDate
+                                        viewModel.openRecordViewer(null)
+                                        launchDocumentScanner(dateToReplace)
+                                    },
+                                    onDelete = { viewModel.deleteSingleRecord(rec.localDate) },
+                                    onDismiss = { viewModel.openRecordViewer(null) }
+                                )
+                            }
                         }
 
                         if (showExpiredSheet) {
@@ -246,6 +250,7 @@ class MainActivity : AppCompatActivity() {
                                 permissionHealth = health,
                                 errorLogCount = errorLogSnapshot.entryCount,
                                 errorLogSizeBytes = errorLogSnapshot.fileSizeBytes,
+                                aiKeyTestState = aiKeyTestState,
                                 updateCheckState = updateCheckState,
                                 updateDownloadState = updateDownloadState,
                                 onQualityChange = { viewModel.setCompressQuality(it) },
@@ -258,6 +263,9 @@ class MainActivity : AppCompatActivity() {
                                         viewModel.setBiometricLockEnabled(enabled)
                                     }
                                 },
+                                onSaveGeminiApiKey = { key -> viewModel.setGeminiApiKey(key) },
+                                onAutoAiFallbackToggle = { enabled -> viewModel.setAutoAiFallbackEnabled(enabled) },
+                                onTestGeminiApiKey = { key -> viewModel.testGeminiApiKey(key) },
                                 onRequestNotification = { requestNotificationPermission() },
                                 onRequestExactAlarm = { openExactAlarmSettings() },
                                 onRequestBatteryOpt = { requestIgnoreBatteryOptimizations() },

@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -42,6 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,8 +95,11 @@ import java.util.Locale
 @Composable
 fun PreviewConfirmScreen(
     preview: PendingScanPreview,
+    hasAiKey: Boolean,
     onSelectFilter: (ImageFilterMode) -> Unit,
     onRotate90: () -> Unit,
+    onRunAiAssist: () -> Unit,
+    onOpenAiSettings: () -> Unit,
     onNoteChange: (String) -> Unit,
     onSelectManualDate: (LocalDate) -> Unit,
     onConfirmSave: (LocalDate) -> Unit,
@@ -108,6 +113,7 @@ fun PreviewConfirmScreen(
     var peekConflictFile by remember { mutableStateOf<Pair<LocalDate, File>?>(null) }
 
     val eval = preview.evaluation
+    val isBusyReading = preview.isAnalyzingOcr || preview.isAnalyzingAi
     val severityColor = when (eval.severity) {
         DateCheckSeverity.GREEN_OK -> SnapColors.GreenOk
         DateCheckSeverity.BLUE_CHOICE -> SnapColors.BlueChoice
@@ -270,7 +276,7 @@ fun PreviewConfirmScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (preview.isAnalyzingOcr) {
+                        containerColor = if (isBusyReading) {
                             MaterialTheme.colorScheme.surfaceVariant
                         } else {
                             severityColor.copy(alpha = 0.13f)
@@ -278,11 +284,11 @@ fun PreviewConfirmScreen(
                     ),
                     border = BorderStroke(
                         1.dp,
-                        if (preview.isAnalyzingOcr) MaterialTheme.colorScheme.outline
+                        if (isBusyReading) MaterialTheme.colorScheme.outline
                         else severityColor.copy(alpha = 0.5f)
                     )
                 ) {
-                    if (preview.isAnalyzingOcr) {
+                    if (isBusyReading) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -292,7 +298,11 @@ fun PreviewConfirmScreen(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.2.dp)
                             Text(
-                                text = "Menyemak haribulan tulisan tangan (auto-orientasi 4 arah)...",
+                                text = if (preview.isAnalyzingAi) {
+                                    "AI Gemini sedang membaca tulisan tangan..."
+                                } else {
+                                    "Menyemak haribulan tulisan tangan (OCR Offline)..."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium
                             )
@@ -323,6 +333,21 @@ fun PreviewConfirmScreen(
                                         text = eval.message,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            preview.aiErrorMessage?.let { aiErr ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = SnapColors.RedWarning.copy(alpha = 0.12f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = aiErr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SnapColors.RedWarning,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                                     )
                                 }
                             }
@@ -366,22 +391,70 @@ fun PreviewConfirmScreen(
                             val rawOcr = preview.ocrResult?.fullRecognizedText.orEmpty()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                TextButton(
-                                    onClick = { showRawOcrText = !showRawOcrText },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.TextSnippet,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = if (showRawOcrText) "Sembunyi Teks OCR" else "Lihat Teks OCR",
-                                        style = MaterialTheme.typography.labelSmall
+                                        text = preview.ocrSourceLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                     )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (hasAiKey) {
+                                        FilledTonalButton(
+                                            onClick = onRunAiAssist,
+                                            enabled = !preview.isSaving && !preview.isReprocessing,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Bantu Baca (AI)", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    } else {
+                                        TextButton(
+                                            onClick = onOpenAiSettings,
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Aktifkan AI", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+
+                                    TextButton(
+                                        onClick = { showRawOcrText = !showRawOcrText },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.TextSnippet,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = if (showRawOcrText) "Tutup" else "Teks",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
                                 }
                             }
 
@@ -392,7 +465,7 @@ fun PreviewConfirmScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = rawOcr.ifBlank { "(Tiada teks dikesan oleh ML Kit pada gambar ini)" }
+                                        text = rawOcr.ifBlank { "(Tiada teks dikesan pada gambar ini)" }
                                             .take(450),
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 10.sp,

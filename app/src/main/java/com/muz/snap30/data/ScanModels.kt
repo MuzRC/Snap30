@@ -102,8 +102,13 @@ data class AppSettings(
     val reminderEnabled: Boolean = true,
     val biometricLockEnabled: Boolean = false,
     val onboardingDone: Boolean = false,
-    val retentionDays: Int = 30
-)
+    val retentionDays: Int = 30,
+    val geminiApiKey: String = "",
+    val autoAiFallbackEnabled: Boolean = true
+) {
+    val hasGeminiApiKey: Boolean
+        get() = geminiApiKey.trim().length >= 16
+}
 
 object FormatUtils {
     /**
