@@ -103,8 +103,7 @@ data class AppSettings(
     val biometricLockEnabled: Boolean = false,
     val onboardingDone: Boolean = false,
     val retentionDays: Int = 30,
-    val geminiApiKey: String = "",
-    val autoAiFallbackEnabled: Boolean = true
+    val geminiApiKey: String = ""
 ) {
     val hasGeminiApiKey: Boolean
         get() = geminiApiKey.trim().length >= 16

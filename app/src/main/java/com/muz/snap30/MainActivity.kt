@@ -264,7 +264,6 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 },
                                 onSaveGeminiApiKey = { key -> viewModel.setGeminiApiKey(key) },
-                                onAutoAiFallbackToggle = { enabled -> viewModel.setAutoAiFallbackEnabled(enabled) },
                                 onTestGeminiApiKey = { key -> viewModel.testGeminiApiKey(key) },
                                 onRequestNotification = { requestNotificationPermission() },
                                 onRequestExactAlarm = { openExactAlarmSettings() },

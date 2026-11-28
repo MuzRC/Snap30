@@ -109,11 +109,10 @@ fun PreviewConfirmScreen(
     var scale by remember(preview.previewBitmap) { mutableFloatStateOf(1f) }
     var offset by remember(preview.previewBitmap) { mutableStateOf(Offset.Zero) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var showRawOcrText by remember(preview.ocrResult) { mutableStateOf(false) }
+    var showAiDiag by remember(preview.aiResult) { mutableStateOf(false) }
     var peekConflictFile by remember { mutableStateOf<Pair<LocalDate, File>?>(null) }
 
     val eval = preview.evaluation
-    val isBusyReading = preview.isAnalyzingOcr || preview.isAnalyzingAi
     val severityColor = when (eval.severity) {
         DateCheckSeverity.GREEN_OK -> SnapColors.GreenOk
         DateCheckSeverity.BLUE_CHOICE -> SnapColors.BlueChoice
@@ -276,7 +275,7 @@ fun PreviewConfirmScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isBusyReading) {
+                        containerColor = if (preview.isAnalyzingAi) {
                             MaterialTheme.colorScheme.surfaceVariant
                         } else {
                             severityColor.copy(alpha = 0.13f)
@@ -284,11 +283,11 @@ fun PreviewConfirmScreen(
                     ),
                     border = BorderStroke(
                         1.dp,
-                        if (isBusyReading) MaterialTheme.colorScheme.outline
+                        if (preview.isAnalyzingAi) MaterialTheme.colorScheme.outline
                         else severityColor.copy(alpha = 0.5f)
                     )
                 ) {
-                    if (isBusyReading) {
+                    if (preview.isAnalyzingAi) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -298,11 +297,7 @@ fun PreviewConfirmScreen(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.2.dp)
                             Text(
-                                text = if (preview.isAnalyzingAi) {
-                                    "AI Gemini sedang membaca tulisan tangan..."
-                                } else {
-                                    "Menyemak haribulan tulisan tangan (OCR Offline)..."
-                                },
+                                text = "AI Gemini sedang membaca haribulan dokumen...",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium
                             )
@@ -352,43 +347,38 @@ fun PreviewConfirmScreen(
                                 }
                             }
 
-                            val crop = preview.ocrResult?.dateCropBitmap
-                            if (crop != null) {
+                            // Papar teks tarikh asal yang dibaca oleh AI (jika ada)
+                            val aiInfo = preview.aiResult
+                            if (aiInfo?.rawDateText != null) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
-                                        .padding(6.dp),
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Image(
-                                        bitmap = crop.asImageBitmap(),
-                                        contentDescription = "Keratan Tarikh Dikesan",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .heightIn(min = 32.dp, max = 48.dp)
-                                            .width(128.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.White)
+                                    Text(
+                                        text = "Tulisan Dikesan AI:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Keratan Tarikh Dikesan:",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = preview.ocrResult.rawMatchedText ?: "-",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    Text(
+                                        text = aiInfo.rawDateText,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
 
-                            val rawOcr = preview.ocrResult?.fullRecognizedText.orEmpty()
+                            // Bar Sumber AI + Butang Baca Semula (AI) / Aktifkan AI + Info AI
+                            val sourceBadge = when {
+                                aiInfo != null -> "AI Gemini (${aiInfo.modelUsed})"
+                                hasAiKey -> "AI Gemini Sedia"
+                                else -> "Kunci AI Belum Diisi"
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -399,7 +389,7 @@ fun PreviewConfirmScreen(
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
                                 ) {
                                     Text(
-                                        text = preview.ocrSourceLabel,
+                                        text = sourceBadge,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
@@ -423,7 +413,7 @@ fun PreviewConfirmScreen(
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Bantu Baca (AI)", style = MaterialTheme.typography.labelSmall)
+                                            Text("Baca Semula (AI)", style = MaterialTheme.typography.labelSmall)
                                         }
                                     } else {
                                         TextButton(
@@ -440,33 +430,34 @@ fun PreviewConfirmScreen(
                                         }
                                     }
 
-                                    TextButton(
-                                        onClick = { showRawOcrText = !showRawOcrText },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.TextSnippet,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text(
-                                            text = if (showRawOcrText) "Tutup" else "Teks",
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
+                                    if (aiInfo != null) {
+                                        TextButton(
+                                            onClick = { showAiDiag = !showAiDiag },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.TextSnippet,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                text = if (showAiDiag) "Tutup" else "Info",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            if (showRawOcrText) {
+                            if (showAiDiag && aiInfo != null) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = rawOcr.ifBlank { "(Tiada teks dikesan pada gambar ini)" }
-                                            .take(450),
+                                        text = aiInfo.rawSummary,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 10.sp,
                                         lineHeight = 14.sp,

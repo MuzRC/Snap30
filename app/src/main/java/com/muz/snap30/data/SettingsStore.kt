@@ -26,8 +26,7 @@ class SettingsStore(context: Context) {
             biometricLockEnabled = prefs.getBoolean(KEY_BIOMETRIC_LOCK, false),
             onboardingDone = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
             retentionDays = prefs.getInt(KEY_RETENTION_DAYS, 30).coerceIn(7, 365),
-            geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "")?.trim().orEmpty(),
-            autoAiFallbackEnabled = prefs.getBoolean(KEY_AUTO_AI_FALLBACK, true)
+            geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "")?.trim().orEmpty()
         )
     }
 
@@ -61,11 +60,6 @@ class SettingsStore(context: Context) {
         _settingsFlow.value = readSettings()
     }
 
-    fun setAutoAiFallbackEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_AUTO_AI_FALLBACK, enabled).apply()
-        _settingsFlow.value = readSettings()
-    }
-
     companion object {
         private const val PREFS_NAME = "snap30_settings"
         private const val KEY_QUALITY = "compress_quality"
@@ -75,6 +69,5 @@ class SettingsStore(context: Context) {
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_RETENTION_DAYS = "retention_days"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
-        private const val KEY_AUTO_AI_FALLBACK = "auto_ai_fallback"
     }
 }

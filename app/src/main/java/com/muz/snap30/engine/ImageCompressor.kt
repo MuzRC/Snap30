@@ -42,7 +42,7 @@ data class CompressedImageResult(
  * Enjin pemprosesan & mampatan gambar native Android (ImageDecoder + Skia / libjpeg-turbo).
  * Mengurus nyahkod selamat untuk URI Photo Picker Android 13+ (picker_get_content),
  * format HEIC/HEIF/WebP/AVIF/JPEG/PNG, pembetulan orientasi EXIF, putaran 90/180/270 darjah,
- * 3 penapis dokumen, pra-proses dakwat pen untuk OCR, serta gabung banyak hari ke 1 PDF.
+ * 3 penapis dokumen, serta gabung banyak hari ke 1 PDF.
  */
 object ImageCompressor {
 
@@ -103,9 +103,6 @@ object ImageCompressor {
         }
     }
 
-    /**
-     * Pusingkan bitmap mengikut arah jam (90, 180, atau 270 darjah).
-     */
     fun rotateBitmap(source: Bitmap, degreesClockwise: Int): Bitmap {
         val norm = ((degreesClockwise % 360) + 360) % 360
         if (norm == 0) return source
@@ -263,70 +260,6 @@ object ImageCompressor {
             width = filtered.width,
             height = filtered.height
         )
-    }
-
-    fun createOcrContrastBitmap(sourceBitmap: Bitmap): Bitmap {
-        return createOcrDarkInkBitmap(sourceBitmap, maxDimensionPx = 2200)
-    }
-
-    fun createOcrDarkInkBitmap(sourceBitmap: Bitmap, maxDimensionPx: Int = 2200): Bitmap {
-        val scaled = resizeIfNeeded(sourceBitmap, maxDimensionPx)
-        val out = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-
-        val blueInkToDarkGray = ColorMatrix(
-            floatArrayOf(
-                0.55f, 0.35f, 0.10f, 0f, 0f,
-                0.55f, 0.35f, 0.10f, 0f, 0f,
-                0.55f, 0.35f, 0.10f, 0f, 0f,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-        val contrast = 1.42f
-        val translate = (-0.5f * contrast + 0.5f) * 255f - 18f
-        val contrastMatrix = ColorMatrix(
-            floatArrayOf(
-                contrast, 0f, 0f, 0f, translate,
-                0f, contrast, 0f, 0f, translate,
-                0f, 0f, contrast, 0f, translate,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-        blueInkToDarkGray.postConcat(contrastMatrix)
-
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(blueInkToDarkGray)
-        }
-        canvas.drawBitmap(scaled, 0f, 0f, paint)
-        if (scaled !== sourceBitmap) {
-            scaled.recycle()
-        }
-        return out
-    }
-
-    fun createUpscaledBandBitmap(
-        sourceBitmap: Bitmap,
-        topFraction: Float,
-        bottomFraction: Float,
-        targetWidthPx: Int = 2200
-    ): Pair<Bitmap, Int> {
-        val yStart = (sourceBitmap.height * topFraction).roundToInt().coerceIn(0, (sourceBitmap.height - 2).coerceAtLeast(0))
-        val yEnd = (sourceBitmap.height * bottomFraction).roundToInt().coerceIn(yStart + 1, sourceBitmap.height)
-        val bandH = (yEnd - yStart).coerceAtLeast(1)
-
-        val cropped = Bitmap.createBitmap(sourceBitmap, 0, yStart, sourceBitmap.width, bandH)
-        if (cropped.width >= targetWidthPx) {
-            return cropped to yStart
-        }
-
-        val scale = (targetWidthPx.toFloat() / cropped.width.toFloat()).coerceAtMost(2.2f)
-        val newW = (cropped.width * scale).roundToInt().coerceAtLeast(1)
-        val newH = (cropped.height * scale).roundToInt().coerceAtLeast(1)
-        val upscaled = Bitmap.createScaledBitmap(cropped, newW, newH, true)
-        if (upscaled !== cropped) {
-            cropped.recycle()
-        }
-        return upscaled to yStart
     }
 
     fun applyDocumentFilter(source: Bitmap, mode: ImageFilterMode): Bitmap {

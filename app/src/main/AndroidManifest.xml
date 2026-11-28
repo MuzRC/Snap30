@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Digunakan hanya untuk butang Semak Update & muat turun APK dari GitHub -->
+    <!-- Digunakan untuk pengesan tarikh AI Gemini & butang Semak Update dari GitHub -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Notifikasi peringatan 06:00-08:00, amaran >30 hari & progres update -->
@@ -32,11 +32,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Snap30"
         tools:targetApi="35">
-
-        <!-- Auto-sedia model OCR offline melalui Google Play Services -->
-        <meta-data
-            android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="ocr" />
 
         <activity
             android:name=".MainActivity"

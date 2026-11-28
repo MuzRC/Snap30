@@ -518,7 +518,6 @@ fun SettingsSheet(
     onReminderToggle: (Boolean) -> Unit,
     onBiometricToggle: (Boolean) -> Unit,
     onSaveGeminiApiKey: (String) -> Unit,
-    onAutoAiFallbackToggle: (Boolean) -> Unit,
     onTestGeminiApiKey: (String) -> Unit,
     onRequestNotification: () -> Unit,
     onRequestExactAlarm: () -> Unit,
@@ -551,7 +550,7 @@ fun SettingsSheet(
                 fontWeight = FontWeight.Bold
             )
 
-            // 1. Bantuan AI Tulisan Tangan (Google AI Studio — Mod Hibrid)
+            // 1. Pengesan Tarikh AI (Google AI Studio)
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(
@@ -574,14 +573,14 @@ fun SettingsSheet(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Bantuan AI Tulisan Tangan (Hibrid)",
+                            text = "Pengesan Tarikh AI (Google AI Studio)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                     }
 
                     Text(
-                        text = "OCR offline tetap jalan dahulu. Kunci Google AI Studio (percuma di aistudio.google.com/apikey) disimpan hanya dalam telefon ini dan dipanggil bila OCR gagal atau bila anda tekan Bantu Baca (AI).",
+                        text = "AI Gemini membaca tarikh tulisan tangan dan menegakkan borang secara automatik. Kunci API (percuma di aistudio.google.com/apikey) disimpan hanya dalam telefon ini.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -590,7 +589,7 @@ fun SettingsSheet(
                         value = apiKeyDraft,
                         onValueChange = { apiKeyDraft = it.trim() },
                         label = { Text("Google AI Studio API Key", style = MaterialTheme.typography.labelSmall) },
-                        placeholder = { Text("AIzaSy...", style = MaterialTheme.typography.bodySmall) },
+                        placeholder = { Text("AQ.A... / AIzaSy...", style = MaterialTheme.typography.bodySmall) },
                         singleLine = true,
                         visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -654,29 +653,6 @@ fun SettingsSheet(
                             }
                         }
                         else -> Unit
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Auto-AI bila OCR offline gagal",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Panggil Gemini secara automatik hanya jika tarikh tidak terbaca offline.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = settings.autoAiFallbackEnabled,
-                            onCheckedChange = onAutoAiFallbackToggle,
-                            enabled = settings.hasGeminiApiKey
-                        )
                     }
                 }
             }
@@ -1050,7 +1026,7 @@ fun ErrorLogDialog(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Semua ralat (OCR, AI, Scan, Storan, Peringatan, Updater & Crash) akan direkodkan secara automatik di sini.",
+                                text = "Semua ralat (AI, Scan, Storan, Peringatan, Updater & Crash) akan direkodkan secara automatik di sini.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

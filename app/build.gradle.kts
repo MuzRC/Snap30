@@ -79,9 +79,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // ML Kit Offline Document Scanner & Text Recognition (Play Services unbundled -> APK ringan)
+    // ML Kit Document Scanner sahaja (pengesan tarikh kini 100% menggunakan AI Gemini)
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
-    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 
     // Background retention check, Biometric Lock & EXIF orientation
     implementation("androidx.work:work-runtime-ktx:2.10.0")
