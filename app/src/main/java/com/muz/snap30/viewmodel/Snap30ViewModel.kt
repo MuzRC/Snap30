@@ -48,6 +48,11 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+enum class HomeTab {
+    RECORDS,
+    SETTINGS
+}
+
 data class PendingScanPreview(
     val sourceBitmap: Bitmap,
     val previewBitmap: Bitmap,
@@ -112,6 +117,9 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = emptyList()
     )
 
+    private val _activeTab = MutableStateFlow(HomeTab.RECORDS)
+    val activeTab: StateFlow<HomeTab> = _activeTab.asStateFlow()
+
     private val _permissionHealth = MutableStateFlow(ReminderScheduler.checkPermissionHealth(appContext))
     val permissionHealth: StateFlow<PermissionHealthStatus> = _permissionHealth.asStateFlow()
 
@@ -130,8 +138,9 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
     private val _showExpiredSheet = MutableStateFlow(false)
     val showExpiredSheet: StateFlow<Boolean> = _showExpiredSheet.asStateFlow()
 
-    private val _showSettingsSheet = MutableStateFlow(false)
-    val showSettingsSheet: StateFlow<Boolean> = _showSettingsSheet.asStateFlow()
+    // Digunakan hanya jika pengguna tekan "Aktifkan AI" dari dalam skrin Pratonton
+    private val _showSettingsOverlay = MutableStateFlow(false)
+    val showSettingsOverlay: StateFlow<Boolean> = _showSettingsOverlay.asStateFlow()
 
     private val _showErrorLogDialog = MutableStateFlow(false)
     val showErrorLogDialog: StateFlow<Boolean> = _showErrorLogDialog.asStateFlow()
@@ -150,9 +159,19 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
 
     private var preferredTargetDate: LocalDate? = null
 
+    fun selectTab(tab: HomeTab) {
+        if (tab == HomeTab.SETTINGS) {
+            clearDateSelection()
+            refreshPermissionHealth()
+            refreshErrorLog()
+        }
+        _activeTab.value = tab
+    }
+
     fun refreshAll() {
         _permissionHealth.value = ReminderScheduler.checkPermissionHealth(appContext)
         repository.reload()
+        refreshErrorLog()
         if (settings.value.reminderEnabled) {
             ReminderScheduler.scheduleAll(appContext)
         }
@@ -186,12 +205,12 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
         _showExpiredSheet.value = open
     }
 
-    fun openSettingsSheet(open: Boolean) {
+    fun openSettingsOverlay(open: Boolean) {
         if (open) {
             refreshPermissionHealth()
             refreshErrorLog()
         }
-        _showSettingsSheet.value = open
+        _showSettingsOverlay.value = open
     }
 
     fun openErrorLogDialog(open: Boolean) {
@@ -294,11 +313,10 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                     isReprocessing = false,
                     isSaving = false,
                     aiErrorMessage = if (!hasKey) {
-                        "Kunci API Google AI Studio belum diisi. Masukkan dalam Tetapan supaya AI dapat baca tarikh automatik."
+                        "Kunci API Google AI Studio belum diisi. Masukkan dalam tab Tetapan supaya AI dapat baca tarikh automatik."
                     } else null
                 )
 
-                // Terus serahkan kepada AI Gemini untuk baca tarikh & auto-tegakkan borang
                 if (hasKey) {
                     runAiDateAssistInternal(sourceBmp, today, targetFromSlot)
                 }
@@ -317,7 +335,7 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
 
         val cfg = settings.value
         if (!cfg.hasGeminiApiKey) {
-            showMessage("Sila masukkan kunci API Google AI Studio percuma dalam Tetapan dahulu.")
+            showMessage("Sila masukkan kunci API Google AI Studio percuma dalam tab Tetapan dahulu.")
             return
         }
 
@@ -351,7 +369,6 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                 var updatedW = latest.imageWidth
                 var updatedH = latest.imageHeight
 
-                // Auto-tegakkan gambar jika AI mengesan borang mengiring/terbalik
                 if (ai.rotateClockwiseDegrees != 0) {
                     val rotatedSrc = withContext(Dispatchers.Default) {
                         ImageCompressor.rotateBitmap(latest.sourceBitmap, ai.rotateClockwiseDegrees)
@@ -498,6 +515,7 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
 
                 ReminderScheduler.onScanSaved(appContext, targetDate)
                 _pendingPreview.value = null
+                _activeTab.value = HomeTab.RECORDS
 
                 val sizeText = FormatUtils.formatFileSize(savedRecord.fileSizeBytes)
                 val today = LocalDate.now()

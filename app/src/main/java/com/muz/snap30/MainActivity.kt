@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
@@ -35,10 +36,12 @@ import com.muz.snap30.ui.ExpiredCleanupSheet
 import com.muz.snap30.ui.HomeScreen
 import com.muz.snap30.ui.OnboardingPermissionScreen
 import com.muz.snap30.ui.PreviewConfirmScreen
+import com.muz.snap30.ui.QuickAiKeySheet
 import com.muz.snap30.ui.RecordViewerDialog
-import com.muz.snap30.ui.SettingsSheet
+import com.muz.snap30.ui.SettingsTabContent
 import com.muz.snap30.ui.theme.Snap30Theme
 import com.muz.snap30.updater.UpdateDownloadService
+import com.muz.snap30.viewmodel.HomeTab
 import com.muz.snap30.viewmodel.Snap30ViewModel
 import com.muz.snap30.worker.NotificationHelper
 import kotlinx.coroutines.launch
@@ -100,6 +103,7 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
 
         setContent {
+            val activeTab by viewModel.activeTab.collectAsState()
             val settings by viewModel.settings.collectAsState()
             val records by viewModel.records.collectAsState()
             val advanceRecords by viewModel.advanceRecords.collectAsState()
@@ -111,7 +115,7 @@ class MainActivity : AppCompatActivity() {
             val selectedDates by viewModel.selectedDates.collectAsState()
             val viewingRecord by viewModel.viewingRecord.collectAsState()
             val showExpiredSheet by viewModel.showExpiredSheet.collectAsState()
-            val showSettingsSheet by viewModel.showSettingsSheet.collectAsState()
+            val showSettingsOverlay by viewModel.showSettingsOverlay.collectAsState()
             val showErrorLogDialog by viewModel.showErrorLogDialog.collectAsState()
             val errorLogSnapshot by viewModel.errorLogSnapshot.collectAsState()
             val aiKeyTestState by viewModel.aiKeyTestState.collectAsState()
@@ -166,7 +170,7 @@ class MainActivity : AppCompatActivity() {
                                 onSelectFilter = { viewModel.applyPreviewFilter(it) },
                                 onRotate90 = { viewModel.rotatePreview90() },
                                 onRunAiAssist = { viewModel.requestManualAiDateAssist() },
-                                onOpenAiSettings = { viewModel.openSettingsSheet(true) },
+                                onOpenAiSettings = { viewModel.openSettingsOverlay(true) },
                                 onNoteChange = { viewModel.updatePreviewNote(it) },
                                 onSelectManualDate = { viewModel.selectManualDateInPreview(it) },
                                 onConfirmSave = { targetDate -> viewModel.confirmSavePreview(targetDate) },
@@ -176,13 +180,36 @@ class MainActivity : AppCompatActivity() {
                                 },
                                 onCancel = { viewModel.discardPreview() }
                             )
+
+                            if (showSettingsOverlay) {
+                                QuickAiKeySheet(
+                                    currentKey = settings.geminiApiKey,
+                                    aiKeyTestState = aiKeyTestState,
+                                    onSaveKey = { key -> viewModel.setGeminiApiKey(key) },
+                                    onTestKey = { key -> viewModel.testGeminiApiKey(key) },
+                                    onDismiss = { viewModel.openSettingsOverlay(false) }
+                                )
+                            }
                         } else {
+                            // Tekan butang Kembali di mod pilih banyak -> batal pilihan
+                            BackHandler(enabled = selectedDates.isNotEmpty()) {
+                                viewModel.clearDateSelection()
+                            }
+
+                            // Tekan butang Kembali di Tab Tetapan -> balik ke Tab Rekod
+                            BackHandler(enabled = activeTab == HomeTab.SETTINGS && selectedDates.isEmpty()) {
+                                viewModel.selectTab(HomeTab.RECORDS)
+                            }
+
                             HomeScreen(
+                                activeTab = activeTab,
+                                onSelectTab = { tab -> viewModel.selectTab(tab) },
                                 records = records,
                                 advanceRecords = advanceRecords,
                                 summary = summary,
                                 settings = settings,
                                 permissionHealth = health,
+                                errorLogCount = errorLogSnapshot.entryCount,
                                 selectedDates = selectedDates,
                                 isDecodingScan = isDecodingScan,
                                 updateDownloadState = updateDownloadState,
@@ -203,8 +230,42 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 },
                                 onOpenExpiredClick = { viewModel.openExpiredSheet(true) },
-                                onOpenSettingsClick = { viewModel.openSettingsSheet(true) },
-                                onInstallReadyApk = { path -> launchApkInstaller(File(path)) }
+                                onInstallReadyApk = { path -> launchApkInstaller(File(path)) },
+                                settingsTabContent = {
+                                    SettingsTabContent(
+                                        settings = settings,
+                                        summary = summary,
+                                        permissionHealth = health,
+                                        errorLogCount = errorLogSnapshot.entryCount,
+                                        errorLogSizeBytes = errorLogSnapshot.fileSizeBytes,
+                                        aiKeyTestState = aiKeyTestState,
+                                        updateCheckState = updateCheckState,
+                                        updateDownloadState = updateDownloadState,
+                                        onQualityChange = { viewModel.setCompressQuality(it) },
+                                        onThemeChange = { viewModel.setThemeMode(it) },
+                                        onReminderToggle = { viewModel.setReminderEnabled(it) },
+                                        onBiometricToggle = { enabled ->
+                                            if (enabled && !canUseDeviceAuth()) {
+                                                viewModel.showMessage("Tiada cap jari atau kunci skrin PIN ditetapkan pada telefon ini.")
+                                            } else {
+                                                viewModel.setBiometricLockEnabled(enabled)
+                                            }
+                                        },
+                                        onSaveGeminiApiKey = { key -> viewModel.setGeminiApiKey(key) },
+                                        onTestGeminiApiKey = { key -> viewModel.testGeminiApiKey(key) },
+                                        onRequestNotification = { requestNotificationPermission() },
+                                        onRequestExactAlarm = { openExactAlarmSettings() },
+                                        onRequestBatteryOpt = { requestIgnoreBatteryOptimizations() },
+                                        onRequestInstallPerm = { openInstallUnknownAppsSettings() },
+                                        onExportAllZip = { startZipExport(emptyList(), "Snap30_Arkib") },
+                                        onOpenExpired = { viewModel.openExpiredSheet(true) },
+                                        onOpenErrorLog = { viewModel.openErrorLogDialog(true) },
+                                        onCheckUpdate = { viewModel.checkForUpdateManual() },
+                                        onStartUpdateDownload = { info -> viewModel.startUpdateDownload(info) },
+                                        onCancelUpdateDownload = { viewModel.cancelUpdateDownload() },
+                                        onInstallReadyApk = { path -> launchApkInstaller(File(path)) }
+                                    )
+                                }
                             )
 
                             viewingRecord?.let { rec ->
@@ -240,49 +301,6 @@ class MainActivity : AppCompatActivity() {
                                 onExportExpiredZip = { dates -> startZipExport(dates, "Snap30_Lama") },
                                 onConfirmDeleteAll = { dates -> viewModel.deleteExpiredRecordsConfirmed(dates) },
                                 onDismiss = { viewModel.openExpiredSheet(false) }
-                            )
-                        }
-
-                        if (showSettingsSheet) {
-                            SettingsSheet(
-                                settings = settings,
-                                summary = summary,
-                                permissionHealth = health,
-                                errorLogCount = errorLogSnapshot.entryCount,
-                                errorLogSizeBytes = errorLogSnapshot.fileSizeBytes,
-                                aiKeyTestState = aiKeyTestState,
-                                updateCheckState = updateCheckState,
-                                updateDownloadState = updateDownloadState,
-                                onQualityChange = { viewModel.setCompressQuality(it) },
-                                onThemeChange = { viewModel.setThemeMode(it) },
-                                onReminderToggle = { viewModel.setReminderEnabled(it) },
-                                onBiometricToggle = { enabled ->
-                                    if (enabled && !canUseDeviceAuth()) {
-                                        viewModel.showMessage("Tiada cap jari atau kunci skrin PIN ditetapkan pada telefon ini.")
-                                    } else {
-                                        viewModel.setBiometricLockEnabled(enabled)
-                                    }
-                                },
-                                onSaveGeminiApiKey = { key -> viewModel.setGeminiApiKey(key) },
-                                onTestGeminiApiKey = { key -> viewModel.testGeminiApiKey(key) },
-                                onRequestNotification = { requestNotificationPermission() },
-                                onRequestExactAlarm = { openExactAlarmSettings() },
-                                onRequestBatteryOpt = { requestIgnoreBatteryOptimizations() },
-                                onRequestInstallPerm = { openInstallUnknownAppsSettings() },
-                                onExportAllZip = { startZipExport(emptyList(), "Snap30_Arkib") },
-                                onOpenExpired = {
-                                    viewModel.openSettingsSheet(false)
-                                    viewModel.openExpiredSheet(true)
-                                },
-                                onOpenErrorLog = {
-                                    viewModel.openSettingsSheet(false)
-                                    viewModel.openErrorLogDialog(true)
-                                },
-                                onCheckUpdate = { viewModel.checkForUpdateManual() },
-                                onStartUpdateDownload = { info -> viewModel.startUpdateDownload(info) },
-                                onCancelUpdateDownload = { viewModel.cancelUpdateDownload() },
-                                onInstallReadyApk = { path -> launchApkInstaller(File(path)) },
-                                onDismiss = { viewModel.openSettingsSheet(false) }
                             )
                         }
 

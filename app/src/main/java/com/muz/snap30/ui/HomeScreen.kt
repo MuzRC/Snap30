@@ -1,10 +1,12 @@
 package com.muz.snap30.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -47,6 +50,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,11 +73,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.muz.snap30.BuildConfig
 import com.muz.snap30.data.AppSettings
 import com.muz.snap30.data.FormatUtils
 import com.muz.snap30.data.ScanRecord
@@ -82,6 +88,7 @@ import com.muz.snap30.data.StorageSummary
 import com.muz.snap30.engine.ImageCompressor
 import com.muz.snap30.ui.theme.SnapColors
 import com.muz.snap30.updater.UpdateDownloadState
+import com.muz.snap30.viewmodel.HomeTab
 import com.muz.snap30.worker.PermissionHealthStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -92,11 +99,14 @@ import java.util.Locale
 
 @Composable
 fun HomeScreen(
+    activeTab: HomeTab,
+    onSelectTab: (HomeTab) -> Unit,
     records: List<ScanRecord>,
     advanceRecords: List<ScanRecord>,
     summary: StorageSummary,
     settings: AppSettings,
     permissionHealth: PermissionHealthStatus,
+    errorLogCount: Int,
     selectedDates: Set<LocalDate>,
     isDecodingScan: Boolean,
     updateDownloadState: UpdateDownloadState,
@@ -110,8 +120,8 @@ fun HomeScreen(
     onShareSelectedImages: () -> Unit,
     onShareSelectedPdf: () -> Unit,
     onOpenExpiredClick: () -> Unit,
-    onOpenSettingsClick: () -> Unit,
-    onInstallReadyApk: (String) -> Unit
+    onInstallReadyApk: (String) -> Unit,
+    settingsTabContent: @Composable () -> Unit
 ) {
     val today = remember { LocalDate.now() }
     val recordByIso = remember(records) { records.associateBy { it.dateIso } }
@@ -121,7 +131,10 @@ fun HomeScreen(
     val pinnedOlder = remember(records, today, settings.retentionDays) {
         records.filter { it.isPinned && it.ageDaysFrom(today) >= settings.retentionDays.toLong() }
     }
-    val isSelectionMode = selectedDates.isNotEmpty()
+    val isSelectionMode = selectedDates.isNotEmpty() && activeTab == HomeTab.RECORDS
+    val hasSettingsAttention = (settings.reminderEnabled && !permissionHealth.isReminderHealthy) ||
+        !settings.hasGeminiApiKey ||
+        errorLogCount > 0
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -135,10 +148,10 @@ fun HomeScreen(
                 )
             } else {
                 HomeTopBar(
+                    activeTab = activeTab,
                     summary = summary,
                     settings = settings,
-                    permissionHealth = permissionHealth,
-                    onOpenSettings = onOpenSettingsClick
+                    permissionHealth = permissionHealth
                 )
             }
         },
@@ -153,228 +166,292 @@ fun HomeScreen(
                     state = updateDownloadState,
                     onInstallClick = onInstallReadyApk
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = { onScanClick(null) },
-                        enabled = !isDecodingScan,
+
+                // Bar tindakan pantas Scan + Import hanya pada tab Rekod (bukan mod pilih banyak)
+                if (activeTab == HomeTab.RECORDS && !isSelectionMode) {
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
-                        shape = RoundedCornerShape(14.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isDecodingScan) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Memproses...", fontWeight = FontWeight.SemiBold)
-                        } else {
+                        Button(
+                            onClick = { onScanClick(null) },
+                            enabled = !isDecodingScan,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(13.dp)
+                        ) {
+                            if (isDecodingScan) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Memproses...", fontWeight = FontWeight.SemiBold)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.DocumentScanner,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                val hasToday = recordByIso.containsKey(
+                                    today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                )
+                                Text(
+                                    text = if (hasToday) "Scan Borang Lagi" else "Scan Hari Ini",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = onImportClick,
+                            enabled = !isDecodingScan,
+                            modifier = Modifier.height(46.dp),
+                            shape = RoundedCornerShape(13.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.DocumentScanner,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = "Import Gambar",
+                                modifier = Modifier.size(19.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            val hasToday = recordByIso.containsKey(today.format(DateTimeFormatter.ISO_LOCAL_DATE))
-                            Text(
-                                text = if (hasToday) "Scan Borang Lagi" else "Scan Hari Ini",
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Import", fontWeight = FontWeight.Medium)
                         }
                     }
+                }
 
-                    FilledTonalButton(
-                        onClick = onImportClick,
-                        enabled = !isDecodingScan,
-                        modifier = Modifier.height(50.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = "Import Gambar",
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Import", fontWeight = FontWeight.Medium)
-                    }
+                // Bar Navigasi Tab Bawah (Rekod | Tetapan)
+                if (!isSelectionMode) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    )
+                    SnapBottomTabBar(
+                        activeTab = activeTab,
+                        hasRecordsBadge = summary.expiredUnpinnedCount > 0,
+                        hasSettingsBadge = hasSettingsAttention,
+                        onSelectTab = onSelectTab
+                    )
                 }
             }
         }
     ) { innerPadding ->
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(5),
+        Crossfade(
+            targetState = activeTab,
+            label = "home_tab_switch",
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 10.dp),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            // Sepanduk amaran >30 hari (pengesahan manual)
-            if (summary.expiredUnpinnedCount > 0) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Card(
-                        onClick = onOpenExpiredClick,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = SnapColors.YellowNotice.copy(alpha = 0.16f)
-                        ),
-                        border = BorderStroke(1.dp, SnapColors.YellowNotice.copy(alpha = 0.45f))
+        ) { tab ->
+            when (tab) {
+                HomeTab.RECORDS -> {
+                    RecordsGridBody(
+                        last30Dates = last30Dates,
+                        today = today,
+                        recordByIso = recordByIso,
+                        advanceRecords = advanceRecords,
+                        pinnedOlder = pinnedOlder,
+                        summary = summary,
+                        settings = settings,
+                        selectedDates = selectedDates,
+                        isSelectionMode = isSelectionMode,
+                        repository = repository,
+                        onScanClick = onScanClick,
+                        onRecordTap = onRecordTap,
+                        onRecordLongPress = onRecordLongPress,
+                        onOpenExpiredClick = onOpenExpiredClick
+                    )
+                }
+
+                HomeTab.SETTINGS -> {
+                    settingsTabContent()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordsGridBody(
+    last30Dates: List<LocalDate>,
+    today: LocalDate,
+    recordByIso: Map<String, ScanRecord>,
+    advanceRecords: List<ScanRecord>,
+    pinnedOlder: List<ScanRecord>,
+    summary: StorageSummary,
+    settings: AppSettings,
+    selectedDates: Set<LocalDate>,
+    isSelectionMode: Boolean,
+    repository: ScanRepository,
+    onScanClick: (LocalDate?) -> Unit,
+    onRecordTap: (ScanRecord) -> Unit,
+    onRecordLongPress: (LocalDate) -> Unit,
+    onOpenExpiredClick: () -> Unit
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(5),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 10.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (summary.expiredUnpinnedCount > 0) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Card(
+                    onClick = onOpenExpiredClick,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = SnapColors.YellowNotice.copy(alpha = 0.16f)
+                    ),
+                    border = BorderStroke(1.dp, SnapColors.YellowNotice.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = SnapColors.YellowNotice,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${summary.expiredUnpinnedCount} Fail >${settings.retentionDays} Hari • ${FormatUtils.formatFileSize(summary.expiredUnpinnedBytes)}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SnapColors.YellowNotice
-                                )
-                                Text(
-                                    text = "Tiada auto-padam. Tekan untuk semak & sahkan padam.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = SnapColors.YellowNotice,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Semak",
+                                text = "${summary.expiredUnpinnedCount} Fail >${settings.retentionDays} Hari • ${FormatUtils.formatFileSize(summary.expiredUnpinnedBytes)}",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = SnapColors.YellowNotice
                             )
+                            Text(
+                                text = "Tiada auto-padam. Tekan untuk semak & sahkan padam.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    }
-                }
-            }
-
-            // Jalur khas Gambar Awal (tarikh masa depan)
-            if (advanceRecords.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "Gambar Awal (Tarikh Hadapan)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = SnapColors.BlueChoice
+                            text = "Semak",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = SnapColors.YellowNotice
                         )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(advanceRecords, key = { it.dateIso }) { rec ->
-                                AdvanceRecordChip(
-                                    record = rec,
-                                    file = repository.getFileForRecord(rec),
-                                    isSelected = rec.localDate in selectedDates,
-                                    onTap = {
-                                        if (isSelectionMode) onRecordLongPress(rec.localDate)
-                                        else onRecordTap(rec)
-                                    },
-                                    onLongPress = { onRecordLongPress(rec.localDate) }
-                                )
-                            }
-                        }
                     }
                 }
             }
+        }
 
-            // Tajuk Grid 30 Hari
+        if (advanceRecords.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Kalendar ${settings.retentionDays} Hari Terakhir",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "Gambar Awal (Tarikh Hadapan)",
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = SnapColors.BlueChoice
                     )
-                    Text(
-                        text = "Tekan lama untuk pilih banyak",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(advanceRecords, key = { it.dateIso }) { rec ->
+                            AdvanceRecordChip(
+                                record = rec,
+                                file = repository.getFileForRecord(rec),
+                                isSelected = rec.localDate in selectedDates,
+                                onTap = {
+                                    if (isSelectionMode) onRecordLongPress(rec.localDate)
+                                    else onRecordTap(rec)
+                                },
+                                onLongPress = { onRecordLongPress(rec.localDate) }
+                            )
+                        }
+                    }
                 }
             }
+        }
 
-            // Grid 30 Hari Padat (5 lajur x 6 baris)
-            items(last30Dates, key = { it.toString() }) { date ->
-                val iso = date.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                val record = recordByIso[iso]
-                val isToday = date == today
-                val isSelected = date in selectedDates
-
-                DayGridTile(
-                    date = date,
-                    record = record,
-                    file = record?.let { repository.getFileForRecord(it) },
-                    isToday = isToday,
-                    isSelected = isSelected,
-                    onTap = {
-                        if (isSelectionMode) {
-                            if (record != null) onRecordLongPress(date)
-                        } else if (record != null) {
-                            onRecordTap(record)
-                        } else {
-                            onScanClick(date)
-                        }
-                    },
-                    onLongPress = {
-                        if (record != null) onRecordLongPress(date)
-                    }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Kalendar ${settings.retentionDays} Hari Terakhir",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Tekan lama untuk pilih banyak",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                 )
             }
+        }
 
-            // Seksyen rekod Dipin melebihi 30 hari (jika ada)
-            if (pinnedOlder.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(
-                        modifier = Modifier.padding(top = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Dikunci / Pin (> ${settings.retentionDays} Hari)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(pinnedOlder, key = { it.dateIso }) { rec ->
-                                AdvanceRecordChip(
-                                    record = rec,
-                                    file = repository.getFileForRecord(rec),
-                                    isSelected = rec.localDate in selectedDates,
-                                    badgeText = "PIN",
-                                    badgeColor = MaterialTheme.colorScheme.primary,
-                                    onTap = {
-                                        if (isSelectionMode) onRecordLongPress(rec.localDate)
-                                        else onRecordTap(rec)
-                                    },
-                                    onLongPress = { onRecordLongPress(rec.localDate) }
-                                )
-                            }
+        items(last30Dates, key = { it.toString() }) { date ->
+            val iso = date.format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val record = recordByIso[iso]
+            val isToday = date == today
+            val isSelected = date in selectedDates
+
+            DayGridTile(
+                date = date,
+                record = record,
+                file = record?.let { repository.getFileForRecord(it) },
+                isToday = isToday,
+                isSelected = isSelected,
+                onTap = {
+                    if (isSelectionMode) {
+                        if (record != null) onRecordLongPress(date)
+                    } else if (record != null) {
+                        onRecordTap(record)
+                    } else {
+                        onScanClick(date)
+                    }
+                },
+                onLongPress = {
+                    if (record != null) onRecordLongPress(date)
+                }
+            )
+        }
+
+        if (pinnedOlder.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(
+                    modifier = Modifier.padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Dikunci / Pin (> ${settings.retentionDays} Hari)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(pinnedOlder, key = { it.dateIso }) { rec ->
+                            AdvanceRecordChip(
+                                record = rec,
+                                file = repository.getFileForRecord(rec),
+                                isSelected = rec.localDate in selectedDates,
+                                badgeText = "PIN",
+                                badgeColor = MaterialTheme.colorScheme.primary,
+                                onTap = {
+                                    if (isSelectionMode) onRecordLongPress(rec.localDate)
+                                    else onRecordTap(rec)
+                                },
+                                onLongPress = { onRecordLongPress(rec.localDate) }
+                            )
                         }
                     }
                 }
@@ -384,11 +461,109 @@ fun HomeScreen(
 }
 
 @Composable
+private fun SnapBottomTabBar(
+    activeTab: HomeTab,
+    hasRecordsBadge: Boolean,
+    hasSettingsBadge: Boolean,
+    onSelectTab: (HomeTab) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SnapBottomTabItem(
+            label = "Rekod",
+            icon = Icons.Rounded.CalendarMonth,
+            selected = activeTab == HomeTab.RECORDS,
+            showDot = hasRecordsBadge,
+            dotColor = SnapColors.YellowNotice,
+            onClick = { onSelectTab(HomeTab.RECORDS) },
+            modifier = Modifier.weight(1f)
+        )
+        SnapBottomTabItem(
+            label = "Tetapan",
+            icon = Icons.Rounded.Settings,
+            selected = activeTab == HomeTab.SETTINGS,
+            showDot = hasSettingsBadge,
+            dotColor = SnapColors.YellowNotice,
+            onClick = { onSelectTab(HomeTab.SETTINGS) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun SnapBottomTabItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    showDot: Boolean,
+    dotColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        Color.Transparent
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 9.dp, horizontal = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = contentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                if (showDot) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = contentColor
+            )
+        }
+    }
+}
+
+@Composable
 private fun HomeTopBar(
+    activeTab: HomeTab,
     summary: StorageSummary,
     settings: AppSettings,
-    permissionHealth: PermissionHealthStatus,
-    onOpenSettings: () -> Unit
+    permissionHealth: PermissionHealthStatus
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -398,7 +573,7 @@ private fun HomeTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -407,11 +582,11 @@ private fun HomeTopBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Snap30",
+                        text = if (activeTab == HomeTab.SETTINGS) "Tetapan" else "Snap30",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
-                    if (settings.reminderEnabled) {
+                    if (activeTab == HomeTab.RECORDS && settings.reminderEnabled) {
                         val healthy = permissionHealth.isReminderHealthy
                         Surface(
                             shape = RoundedCornerShape(99.dp),
@@ -437,19 +612,29 @@ private fun HomeTopBar(
                                 )
                             }
                         }
+                    } else if (activeTab == HomeTab.SETTINGS) {
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
                 Text(
-                    text = "${summary.active30DaysCount}/${settings.retentionDays} Hari • ${FormatUtils.formatFileSize(summary.totalBytes)}",
+                    text = if (activeTab == HomeTab.SETTINGS) {
+                        "Arkib private • ${summary.totalCount} fail (${FormatUtils.formatFileSize(summary.totalBytes)})"
+                    } else {
+                        "${summary.active30DaysCount}/${settings.retentionDays} Hari • ${FormatUtils.formatFileSize(summary.totalBytes)}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Tetapan"
                 )
             }
         }
@@ -567,7 +752,6 @@ private fun DayGridTile(
                 )
             }
 
-            // Tarikh di bucu kiri atas
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -591,7 +775,6 @@ private fun DayGridTile(
                 )
             }
 
-            // Ikon status di bucu kanan atas
             if (isSelected) {
                 Surface(
                     shape = CircleShape,
@@ -622,7 +805,6 @@ private fun DayGridTile(
                 )
             }
 
-            // Label bawah
             if (record != null) {
                 Text(
                     text = FormatUtils.formatFileSize(record.fileSizeBytes).replace(" ", ""),

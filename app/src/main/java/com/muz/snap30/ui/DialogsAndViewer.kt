@@ -38,10 +38,12 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
@@ -79,6 +81,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -322,7 +325,7 @@ fun RecordViewerDialog(
 
 @Composable
 private fun ViewerActionItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     tint: Color,
     onClick: () -> Unit
@@ -502,9 +505,11 @@ private fun ExpiredItemRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Skrin penuh Tetapan yang dipaparkan terus dalam Tab Tetapan (berkad & tersusun kemas).
+ */
 @Composable
-fun SettingsSheet(
+fun SettingsTabContent(
     settings: AppSettings,
     summary: StorageSummary,
     permissionHealth: PermissionHealthStatus,
@@ -530,136 +535,144 @@ fun SettingsSheet(
     onStartUpdateDownload: (RemoteUpdateInfo) -> Unit,
     onCancelUpdateDownload: () -> Unit,
     onInstallReadyApk: (String) -> Unit,
-    onDismiss: () -> Unit
+    modifier: Modifier = Modifier
 ) {
     var apiKeyDraft by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
     var showApiKey by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Kad Pengesan Tarikh AI (Google AI Studio)
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
         ) {
-            Text(
-                text = "Tetapan Snap30",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-
-            // 1. Pengesan Tarikh AI (Google AI Studio)
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Pengesan Tarikh AI (Google AI Studio)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                     Text(
-                        text = "AI Gemini membaca tarikh tulisan tangan dan menegakkan borang secara automatik. Kunci API (percuma di aistudio.google.com/apikey) disimpan hanya dalam telefon ini.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "Pengesan Tarikh AI (Google AI Studio)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
                     )
-
-                    OutlinedTextField(
-                        value = apiKeyDraft,
-                        onValueChange = { apiKeyDraft = it.trim() },
-                        label = { Text("Google AI Studio API Key", style = MaterialTheme.typography.labelSmall) },
-                        placeholder = { Text("AQ.A... / AIzaSy...", style = MaterialTheme.typography.bodySmall) },
-                        singleLine = true,
-                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showApiKey = !showApiKey }) {
-                                Icon(
-                                    imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = if (showApiKey) "Sembunyi" else "Tunjuk"
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        textStyle = MaterialTheme.typography.bodySmall
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = if (settings.hasGeminiApiKey) SnapColors.GreenOk.copy(alpha = 0.16f)
+                        else SnapColors.YellowNotice.copy(alpha = 0.18f)
                     ) {
-                        Button(
-                            onClick = { onSaveGeminiApiKey(apiKeyDraft) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Simpan Key")
-                        }
-                        OutlinedButton(
-                            onClick = { onTestGeminiApiKey(apiKeyDraft) },
-                            enabled = apiKeyDraft.length >= 16 && aiKeyTestState !is AiKeyTestUiState.Testing,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            if (aiKeyTestState is AiKeyTestUiState.Testing) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Menguji...")
-                            } else {
-                                Text("Uji Sambungan")
-                            }
-                        }
-                    }
-
-                    when (aiKeyTestState) {
-                        is AiKeyTestUiState.Done -> {
-                            when (val res = aiKeyTestState.result) {
-                                is AiKeyTestResult.Ok -> {
-                                    Text(
-                                        text = "Berjaya! Kunci API aktif (Model: ${res.modelUsed}).",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SnapColors.GreenOk,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                is AiKeyTestResult.Error -> {
-                                    Text(
-                                        text = res.message,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SnapColors.RedWarning
-                                    )
-                                }
-                            }
-                        }
-                        else -> Unit
+                        Text(
+                            text = if (settings.hasGeminiApiKey) "Sedia" else "Belum Isi",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (settings.hasGeminiApiKey) SnapColors.GreenOk else SnapColors.YellowNotice,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
                     }
                 }
+
+                Text(
+                    text = "AI Gemini membaca tarikh tulisan tangan dan menegakkan borang secara automatik. Kunci API (percuma di aistudio.google.com/apikey) disimpan hanya dalam telefon ini.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = apiKeyDraft,
+                    onValueChange = { apiKeyDraft = it.trim() },
+                    label = { Text("Google AI Studio API Key", style = MaterialTheme.typography.labelSmall) },
+                    placeholder = { Text("AQ.A... / AIzaSy...", style = MaterialTheme.typography.bodySmall) },
+                    singleLine = true,
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showApiKey = !showApiKey }) {
+                            Icon(
+                                imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showApiKey) "Sembunyi" else "Tunjuk"
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    textStyle = MaterialTheme.typography.bodySmall
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onSaveGeminiApiKey(apiKeyDraft) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Simpan Key")
+                    }
+                    OutlinedButton(
+                        onClick = { onTestGeminiApiKey(apiKeyDraft) },
+                        enabled = apiKeyDraft.length >= 16 && aiKeyTestState !is AiKeyTestUiState.Testing,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (aiKeyTestState is AiKeyTestUiState.Testing) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Menguji...")
+                        } else {
+                            Text("Uji Sambungan")
+                        }
+                    }
+                }
+
+                when (aiKeyTestState) {
+                    is AiKeyTestUiState.Done -> {
+                        when (val res = aiKeyTestState.result) {
+                            is AiKeyTestResult.Ok -> {
+                                Text(
+                                    text = "Berjaya! Kunci API aktif (Model: ${res.modelUsed}).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SnapColors.GreenOk,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            is AiKeyTestResult.Error -> {
+                                Text(
+                                    text = res.message,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SnapColors.RedWarning
+                                )
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
             }
+        }
 
-            HorizontalDivider()
-
-            // 2. Kualiti Compress
+        // 2. Kad Kualiti, Tema & Keselamatan
+        SettingsSectionCard(
+            icon = Icons.Rounded.Tune,
+            title = "Paparan, Kualiti & Keselamatan"
+        ) {
             Text("Kualiti Compress (JPEG)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CompressQuality.entries.forEach { q ->
@@ -671,43 +684,21 @@ fun SettingsSheet(
                 }
             }
 
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
-            // 3. Peringatan Pagi & Kesihatan Peringatan
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Peringatan Pagi (06:00–08:00)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "High Priority (ping lembut) selang 1 jam jika borang hari ini belum discan.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            Text("Tema Paparan", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = settings.themeMode == mode,
+                        onClick = { onThemeChange(mode) },
+                        label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
                     )
                 }
-                Switch(checked = settings.reminderEnabled, onCheckedChange = onReminderToggle)
             }
 
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("Kesihatan Peringatan & Sistem", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    HealthStatusRow("Notifikasi", permissionHealth.hasNotification, onRequestNotification)
-                    HealthStatusRow("Jadual Tepat (Exact Alarm)", permissionHealth.hasExactAlarm, onRequestExactAlarm)
-                    HealthStatusRow("Abaikan Sekatan Bateri", permissionHealth.isBatteryUnrestricted, onRequestBatteryOpt)
-                    HealthStatusRow("Pasang Kemaskini APK", permissionHealth.canInstallApk, onRequestInstallPerm)
-                }
-            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
-            HorizontalDivider()
-
-            // 4. Kunci Biometrik & Tema
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -724,26 +715,49 @@ fun SettingsSheet(
                 }
                 Switch(checked = settings.biometricLockEnabled, onCheckedChange = onBiometricToggle)
             }
+        }
 
-            Text("Tema Paparan", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppThemeMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = settings.themeMode == mode,
-                        onClick = { onThemeChange(mode) },
-                        label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
+        // 3. Kad Peringatan Pagi & Kesihatan Sistem
+        SettingsSectionCard(
+            icon = Icons.Rounded.NotificationsActive,
+            title = "Peringatan Pagi & Kesihatan Sistem"
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Peringatan Pagi (06:00–08:00)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "High Priority (ping lembut) selang 1 jam jika borang hari ini belum discan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Switch(checked = settings.reminderEnabled, onCheckedChange = onReminderToggle)
             }
 
-            HorizontalDivider()
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    HealthStatusRow("Notifikasi", permissionHealth.hasNotification, onRequestNotification)
+                    HealthStatusRow("Jadual Tepat (Exact Alarm)", permissionHealth.hasExactAlarm, onRequestExactAlarm)
+                    HealthStatusRow("Abaikan Sekatan Bateri", permissionHealth.isBatteryUnrestricted, onRequestBatteryOpt)
+                    HealthStatusRow("Pasang Kemaskini APK", permissionHealth.canInstallApk, onRequestInstallPerm)
+                }
+            }
+        }
 
-            // 5. Storan & Backup ZIP
-            Text(
-                text = "Arkib Private (${summary.totalCount} gambar • ${FormatUtils.formatFileSize(summary.totalBytes)})",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
+        // 4. Kad Arkib Private & Backup
+        SettingsSectionCard(
+            icon = Icons.Rounded.FolderZip,
+            title = "Arkib Private (${summary.totalCount} fail • ${FormatUtils.formatFileSize(summary.totalBytes)})"
+        ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onExportAllZip,
@@ -763,10 +777,13 @@ fun SettingsSheet(
                     Text("Semak >${settings.retentionDays} Hari (${summary.expiredUnpinnedCount})")
                 }
             }
+        }
 
-            HorizontalDivider()
-
-            // 6. Diagnostik & Log Ralat (Error Log)
+        // 5. Kad Diagnostik & Kemaskini Aplikasi
+        SettingsSectionCard(
+            icon = Icons.Rounded.SystemUpdate,
+            title = "Diagnostik & Kemaskini"
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -798,9 +815,8 @@ fun SettingsSheet(
                 }
             }
 
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 
-            // 7. Kemaskini Manual dari GitHub Releases (MuzRC/Snap30)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -941,6 +957,163 @@ fun SettingsSheet(
                     )
                 }
                 UpdateDownloadState.Idle -> Unit
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    icon: ImageVector,
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            content()
+        }
+    }
+}
+
+/**
+ * Helaian pantas untuk mengisi API Key apabila pengguna menekan "Aktifkan AI"
+ * dari dalam skrin Pratonton tanpa membatalkan gambar yang sedang disemak.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickAiKeySheet(
+    currentKey: String,
+    aiKeyTestState: AiKeyTestUiState,
+    onSaveKey: (String) -> Unit,
+    onTestKey: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var apiKeyDraft by remember(currentKey) { mutableStateOf(currentKey) }
+    var showApiKey by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Aktifkan Pengesan Tarikh AI",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Text(
+                text = "Tampal kunci API Google AI Studio percuma anda di sini, tekan Simpan, kemudian tekan Baca Semula (AI).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = apiKeyDraft,
+                onValueChange = { apiKeyDraft = it.trim() },
+                label = { Text("Google AI Studio API Key", style = MaterialTheme.typography.labelSmall) },
+                placeholder = { Text("AQ.A... / AIzaSy...", style = MaterialTheme.typography.bodySmall) },
+                singleLine = true,
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showApiKey = !showApiKey }) {
+                        Icon(
+                            imageVector = if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showApiKey) "Sembunyi" else "Tunjuk"
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                textStyle = MaterialTheme.typography.bodySmall
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        onSaveKey(apiKeyDraft)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Simpan & Tutup")
+                }
+                OutlinedButton(
+                    onClick = { onTestKey(apiKeyDraft) },
+                    enabled = apiKeyDraft.length >= 16 && aiKeyTestState !is AiKeyTestUiState.Testing,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    if (aiKeyTestState is AiKeyTestUiState.Testing) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Menguji...")
+                    } else {
+                        Text("Uji Sambungan")
+                    }
+                }
+            }
+            when (aiKeyTestState) {
+                is AiKeyTestUiState.Done -> {
+                    when (val res = aiKeyTestState.result) {
+                        is AiKeyTestResult.Ok -> {
+                            Text(
+                                text = "Berjaya! Kunci API aktif (Model: ${res.modelUsed}).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SnapColors.GreenOk,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        is AiKeyTestResult.Error -> {
+                            Text(
+                                text = res.message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SnapColors.RedWarning
+                            )
+                        }
+                    }
+                }
+                else -> Unit
             }
         }
     }
