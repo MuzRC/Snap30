@@ -1,6 +1,9 @@
 package com.muz.snap30
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -23,10 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.muz.snap30.data.ErrorLogger
+import com.muz.snap30.data.AppErrorLogger
 import com.muz.snap30.data.ScanRecord
 import com.muz.snap30.engine.ScanLauncherHelper
 import com.muz.snap30.ui.BiometricLockScreen
+import com.muz.snap30.ui.ErrorLogDialog
 import com.muz.snap30.ui.ExpiredCleanupSheet
 import com.muz.snap30.ui.HomeScreen
 import com.muz.snap30.ui.OnboardingPermissionScreen
@@ -78,7 +82,7 @@ class MainActivity : AppCompatActivity() {
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         val os = runCatching { contentResolver.openOutputStream(uri) }
-            .onFailure { err -> ErrorLogger.logError("MainActivity", "Gagal buka OutputStream ZIP", err) }
+            .onFailure { AppErrorLogger.logError("EXPORT_ZIP", "Gagal membuka OutputStream SAF untuk URI: $uri", it) }
             .getOrNull()
         if (os != null) {
             viewModel.exportZipToStream(pendingZipDates, os)
@@ -108,10 +112,10 @@ class MainActivity : AppCompatActivity() {
             val viewingRecord by viewModel.viewingRecord.collectAsState()
             val showExpiredSheet by viewModel.showExpiredSheet.collectAsState()
             val showSettingsSheet by viewModel.showSettingsSheet.collectAsState()
+            val showErrorLogDialog by viewModel.showErrorLogDialog.collectAsState()
+            val errorLogSnapshot by viewModel.errorLogSnapshot.collectAsState()
             val updateCheckState by viewModel.updateCheckState.collectAsState()
             val updateDownloadState by viewModel.updateDownloadState.collectAsState()
-            val errorLogText by viewModel.errorLogText.collectAsState()
-            val errorLogSizeBytes by viewModel.errorLogSizeBytes.collectAsState()
             val snackbarMessage by viewModel.snackbarMessage.collectAsState()
 
             val snackbarHostState = remember { SnackbarHostState() }
@@ -239,10 +243,10 @@ class MainActivity : AppCompatActivity() {
                                 settings = settings,
                                 summary = summary,
                                 permissionHealth = health,
+                                errorLogCount = errorLogSnapshot.entryCount,
+                                errorLogSizeBytes = errorLogSnapshot.fileSizeBytes,
                                 updateCheckState = updateCheckState,
                                 updateDownloadState = updateDownloadState,
-                                errorLogText = errorLogText,
-                                errorLogSizeBytes = errorLogSizeBytes,
                                 onQualityChange = { viewModel.setCompressQuality(it) },
                                 onThemeChange = { viewModel.setThemeMode(it) },
                                 onReminderToggle = { viewModel.setReminderEnabled(it) },
@@ -262,22 +266,30 @@ class MainActivity : AppCompatActivity() {
                                     viewModel.openSettingsSheet(false)
                                     viewModel.openExpiredSheet(true)
                                 },
+                                onOpenErrorLog = {
+                                    viewModel.openSettingsSheet(false)
+                                    viewModel.openErrorLogDialog(true)
+                                },
                                 onCheckUpdate = { viewModel.checkForUpdateManual() },
                                 onStartUpdateDownload = { info -> viewModel.startUpdateDownload(info) },
                                 onCancelUpdateDownload = { viewModel.cancelUpdateDownload() },
                                 onInstallReadyApk = { path -> launchApkInstaller(File(path)) },
-                                onRefreshErrorLog = { viewModel.refreshErrorLog() },
-                                onShareErrorLogTxt = {
-                                    viewModel.prepareErrorLogTxtForShare { txtFile ->
-                                        shareSingleFile(
-                                            file = txtFile,
-                                            mimeType = "text/plain",
-                                            chooserTitle = "Kongsi Error Log Snap30 (.txt)"
-                                        )
+                                onDismiss = { viewModel.openSettingsSheet(false) }
+                            )
+                        }
+
+                        if (showErrorLogDialog) {
+                            ErrorLogDialog(
+                                snapshot = errorLogSnapshot,
+                                onRefresh = { viewModel.refreshErrorLog() },
+                                onCopyAll = { text -> copyTextToClipboard("Snap30 Error Log", text) },
+                                onShareLogFile = {
+                                    viewModel.prepareErrorLogShareFile { txtFile ->
+                                        shareSingleFile(txtFile, "text/plain", "Kongsi Log Ralat Snap30")
                                     }
                                 },
-                                onClearErrorLog = { viewModel.clearErrorLog() },
-                                onDismiss = { viewModel.openSettingsSheet(false) }
+                                onClearLogs = { viewModel.clearErrorLog() },
+                                onDismiss = { viewModel.openErrorLogDialog(false) }
                             )
                         }
                     }
@@ -311,6 +323,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun copyTextToClipboard(label: String, text: String) {
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+            viewModel.showMessage("Log ralat disalin ke papan keratan.")
+        }.onFailure { err ->
+            AppErrorLogger.logError("CLIPBOARD", "Gagal menyalin log ralat ke papan keratan.", err)
+            viewModel.showMessage("Gagal menyalin teks.")
+        }
+    }
+
+    // --- Pelancaran Pengimbas & Import ---
+
     private fun launchDocumentScanner(preferredDate: LocalDate?) {
         viewModel.setPreferredTargetDate(preferredDate)
         lifecycleScope.launch {
@@ -319,11 +344,10 @@ class MainActivity : AppCompatActivity() {
                 runCatching {
                     scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
                 }.onFailure { err ->
-                    ErrorLogger.logError("MainActivity", "Gagal melancarkan ML Kit Document Scanner", err)
+                    AppErrorLogger.logError("SCAN", "Gagal melancarkan IntentSender ML Kit Document Scanner.", err)
                     viewModel.showMessage("Gagal melancarkan pengimbas dokumen.")
                 }
             }.onFailure { err ->
-                ErrorLogger.logError("MainActivity", "Pengimbas dokumen tidak dapat disediakan", err)
                 viewModel.showMessage(err.localizedMessage ?: "Gagal membuka pengimbas dokumen.")
             }
         }
@@ -331,17 +355,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchGalleryImport() {
         viewModel.setPreferredTargetDate(null)
-        galleryImportLauncher.launch("image/*")
+        runCatching {
+            galleryImportLauncher.launch("image/*")
+        }.onFailure { err ->
+            AppErrorLogger.logError("IMPORT", "Gagal membuka pemilih gambar galeri.", err)
+            viewModel.showMessage("Gagal membuka galeri.")
+        }
     }
+
+    // --- Export ZIP & Kongsi Fail ---
 
     private fun startZipExport(dates: List<LocalDate>, prefix: String) {
         pendingZipDates = dates
         val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
-        exportZipLauncher.launch("${prefix}_${stamp}.zip")
+        runCatching {
+            exportZipLauncher.launch("${prefix}_${stamp}.zip")
+        }.onFailure { err ->
+            AppErrorLogger.logError("EXPORT_ZIP", "Gagal membuka dialog simpan fail ZIP.", err)
+            viewModel.showMessage("Gagal membuka dialog simpan ZIP.")
+        }
     }
 
     private fun shareSingleFile(file: File, mimeType: String, chooserTitle: String) {
         if (!file.exists()) {
+            AppErrorLogger.logWarn("SHARE", "Fail untuk dikongsi tidak wujud: ${file.name}")
             viewModel.showMessage("Fail tidak ditemui.")
             return
         }
@@ -350,13 +387,12 @@ class MainActivity : AppCompatActivity() {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, file.name)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             startActivity(Intent.createChooser(intent, chooserTitle))
         }.onFailure { err ->
-            ErrorLogger.logError("MainActivity", "Gagal kongsi fail ${file.name}", err)
-            viewModel.showMessage("Gagal membuka menu kongsi.")
+            AppErrorLogger.logError("SHARE", "Gagal melancarkan menu kongsi bagi fail ${file.name}.", err)
+            viewModel.showMessage("Gagal berkongsi fail.")
         }
     }
 
@@ -385,16 +421,22 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "image/jpeg"
-            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "image/jpeg"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Kongsi ${uris.size} Dokumen Snap30"))
+        }.onFailure { err ->
+            AppErrorLogger.logError("SHARE", "Gagal berkongsi ${uris.size} gambar serentak.", err)
+            viewModel.showMessage("Gagal berkongsi gambar.")
         }
-        startActivity(Intent.createChooser(intent, "Kongsi ${uris.size} Dokumen Snap30"))
     }
 
     private fun launchApkInstaller(apkFile: File) {
         if (!apkFile.exists()) {
+            AppErrorLogger.logWarn("UPDATER", "Fail APK kemaskini tidak ditemui di: ${apkFile.absolutePath}")
             viewModel.showMessage("Fail APK kemaskini tidak ditemui. Sila muat turun semula.")
             return
         }
@@ -406,10 +448,12 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             startActivity(UpdateDownloadService.createInstallApkIntent(this, apkFile))
         }.onFailure { err ->
-            ErrorLogger.logError("MainActivity", "Gagal melancarkan pemasang APK", err)
+            AppErrorLogger.logError("UPDATER", "Gagal melancarkan pemasang APK (${apkFile.name}).", err)
             viewModel.showMessage("Gagal melancarkan pemasang APK.")
         }
     }
+
+    // --- Kebenaran Sistem ---
 
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -425,6 +469,8 @@ class MainActivity : AppCompatActivity() {
                 putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
             }
             startActivity(intent)
+        }.onFailure { err ->
+            AppErrorLogger.logWarn("SETTINGS", "Gagal membuka tetapan notifikasi sistem.", err)
         }
     }
 
@@ -436,6 +482,8 @@ class MainActivity : AppCompatActivity() {
                         data = Uri.parse("package:$packageName")
                     }
                 )
+            }.onFailure { err ->
+                AppErrorLogger.logWarn("SETTINGS", "Gagal membuka tetapan Exact Alarm.", err)
             }
         }
     }
@@ -449,6 +497,8 @@ class MainActivity : AppCompatActivity() {
         }.onFailure {
             runCatching {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }.onFailure { err ->
+                AppErrorLogger.logWarn("SETTINGS", "Gagal membuka tetapan sekatan bateri.", err)
             }
         }
     }
@@ -459,8 +509,12 @@ class MainActivity : AppCompatActivity() {
                 data = Uri.parse("package:$packageName")
             }
             startActivity(intent)
+        }.onFailure { err ->
+            AppErrorLogger.logWarn("SETTINGS", "Gagal membuka tetapan Install Unknown Apps.", err)
         }
     }
+
+    // --- Kunci Biometrik / PIN Peranti ---
 
     private fun canUseDeviceAuth(): Boolean {
         val bm = BiometricManager.from(this)
@@ -485,7 +539,11 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    // Kekal di skrin kunci supaya pengguna boleh tekan Buka Kunci semula
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                    ) {
+                        AppErrorLogger.logWarn("BIOMETRIC", "Pengesahan biometrik ralat ($errorCode): $errString")
+                    }
                 }
             }
         )
@@ -508,7 +566,7 @@ class MainActivity : AppCompatActivity() {
         runCatching {
             prompt.authenticate(builder.build())
         }.onFailure { err ->
-            ErrorLogger.logWarn("MainActivity", "BiometricPrompt gagal dipaparkan, buka kunci sandaran", err)
+            AppErrorLogger.logError("BIOMETRIC", "Gagal memaparkan dialog BiometricPrompt.", err)
             isUnlockedState = true
         }
     }

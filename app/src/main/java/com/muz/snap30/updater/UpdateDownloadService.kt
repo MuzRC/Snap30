@@ -12,7 +12,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.muz.snap30.BuildConfig
-import com.muz.snap30.data.ErrorLogger
+import com.muz.snap30.data.AppErrorLogger
 import com.muz.snap30.data.FormatUtils
 import com.muz.snap30.worker.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +37,8 @@ class UpdateDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        AppErrorLogger.init(applicationContext)
+
         if (intent?.action == ACTION_CANCEL) {
             downloadJob?.cancel()
             isRunning.set(false)
@@ -102,7 +104,7 @@ class UpdateDownloadService : Service() {
             } catch (e: Exception) {
                 val msg = e.localizedMessage?.ifBlank { null }
                     ?: "Muat turun terganggu. Sila cuba lagi."
-                ErrorLogger.logError("UpdateDownloadService", "Gagal muat turun APK v$versionName: $msg", e)
+                AppErrorLogger.logError("UPDATER", "Muat turun APK v$versionName gagal: $msg", e)
                 UpdateProgressBus.update(UpdateDownloadState.Failed(msg))
                 NotificationHelper.showUpdateFailedNotification(applicationContext, msg)
             } finally {
@@ -133,6 +135,7 @@ class UpdateDownloadService : Service() {
         expectedSha256: String
     ) {
         val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+
         updatesDir.listFiles()?.forEach { old ->
             runCatching { old.delete() }
         }
@@ -252,7 +255,7 @@ class UpdateDownloadService : Service() {
             runCatching {
                 startActivity(installIntent)
             }.onFailure { err ->
-                ErrorLogger.logWarn("UpdateDownloadService", "Auto-lancar pemasang APK disekat latar belakang; gunakan notifikasi", err)
+                AppErrorLogger.logWarn("UPDATER", "Auto-lancar pemasang APK disekat latar belakang; guna notifikasi Pasang Sekarang.", err)
             }
         } finally {
             conn.disconnect()

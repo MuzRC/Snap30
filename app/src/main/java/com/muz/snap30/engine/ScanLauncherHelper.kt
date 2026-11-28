@@ -11,6 +11,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanner
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import com.muz.snap30.data.AppErrorLogger
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -36,19 +37,14 @@ object ScanLauncherHelper {
         return status == ConnectionResult.SUCCESS
     }
 
-    /**
-     * Dapatkan IntentSender untuk melancarkan pengimbas dokumen ML Kit.
-     */
     suspend fun prepareScanIntentSender(
         activity: Activity,
         allowGalleryInsideScanner: Boolean = true
     ): Result<IntentSender> {
         if (!isPlayServicesAvailable(activity)) {
-            return Result.failure(
-                IllegalStateException(
-                    "Google Play Services tidak tersedia pada peranti ini. Gunakan butang Import Gambar."
-                )
-            )
+            val msg = "Google Play Services tidak tersedia pada peranti ini. Gunakan butang Import Gambar."
+            AppErrorLogger.logError("SCAN", msg)
+            return Result.failure(IllegalStateException(msg))
         }
         return runCatching {
             val client = createScannerClient(allowGalleryInsideScanner)
@@ -61,13 +57,11 @@ object ScanLauncherHelper {
                 else ->
                     "Gagal membuka pengimbas dokumen: ${msg.ifBlank { "Sila cuba lagi." }}"
             }
+            AppErrorLogger.logError("SCAN", friendly, err)
             throw IllegalStateException(friendly, err)
         }
     }
 
-    /**
-     * Ekstrak Uri imej tunggal JPEG daripada keputusan ActivityResult ML Kit.
-     */
     fun extractScannedImageUri(resultCode: Int, data: Intent?): Uri? {
         if (resultCode != Activity.RESULT_OK || data == null) return null
         val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(data) ?: return null

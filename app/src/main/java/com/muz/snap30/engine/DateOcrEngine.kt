@@ -6,7 +6,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import com.muz.snap30.data.ErrorLogger
+import com.muz.snap30.data.AppErrorLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -43,6 +43,7 @@ object DateOcrEngine {
         "tarikh", "date", "tkh", "trkh", "hb", "haribulan", "hari bulan", "dated"
     )
 
+    // Peta nama bulan Melayu & Inggeris (penuh + singkatan lazim)
     private val MONTH_MAP = mapOf(
         "jan" to 1, "januari" to 1, "january" to 1,
         "feb" to 2, "februari" to 2, "february" to 2,
@@ -58,22 +59,31 @@ object DateOcrEngine {
         "dis" to 12, "disember" to 12, "dec" to 12, "december" to 12
     )
 
+    // Corak 1: dd/MM/yyyy, dd-MM-yy, dd.MM.yyyy (elak ':' supaya tidak keliru dengan jam 08:11:26)
     private val NUMERIC_DMY_REGEX = Regex(
         """(?<![A-Za-z0-9])([0-9OolI|!ZzSBGgq]{1,2})\s*[/\\\-.,]\s*([0-9OolI|!ZzSBGgq]{1,2})\s*[/\\\-.,]\s*([0-9OolI|!ZzSBGgq]{2,4})(?![A-Za-z0-9])"""
     )
 
+    // Corak 2: ISO yyyy-MM-dd atau yyyy/MM/dd
     private val NUMERIC_ISO_REGEX = Regex(
         """(?<![A-Za-z0-9])(2[0O][2-3Z][0-9OolI|!ZzSBGgq])\s*[/\-.]\s*([0-9OolI|!ZzSBGgq]{1,2})\s*[/\-.]\s*([0-9OolI|!ZzSBGgq]{1,2})(?![A-Za-z0-9])"""
     )
 
+    // Corak 3: 28 Nov 2026 / 28 Ogos 26 / 28-Nov-2026
     private val NAMED_MONTH_REGEX = Regex(
         """(?i)(?<![A-Za-z0-9])([0-9OolI|!ZzSBGgq]{1,2})[\s/\-.,]+([A-Za-z]{3,9})[\s/\-.,]+([0-9OolI|!ZzSBGgq]{2,4})(?![A-Za-z0-9])"""
     )
 
+    // Corak 4: Terpisah ruang tanpa garis miring (contoh: "28 11 2026" atau "28 11 26")
     private val SPACED_DMY_REGEX = Regex(
         """(?<![A-Za-z0-9])([0-9OolI|!ZzSB]{1,2})\s+([0-9OolI|!Zz]{1,2})\s+(2[0O][2-3][0-9]|[2-3][0-9])(?![A-Za-z0-9])"""
     )
 
+    /**
+     * Jalankan OCR 2-laluan pintar:
+     * - Laluan 1: salinan kontras tinggi (terbaik untuk pen dakwat atas borang bergaris)
+     * - Laluan 2: jika tiada tarikh ditemui atau tiada padanan hari ini, cuba gambar asal
+     */
     suspend fun detectDate(
         sourceBitmap: Bitmap,
         today: LocalDate = LocalDate.now()
@@ -101,12 +111,13 @@ object DateOcrEngine {
             )
             var fullText = pass1Text.text
 
+            // Laluan kedua: jika belum jumpa tarikh atau tiada padanan hari ini, cuba imej asal
             val hasTodayAlready = candidates.any { it.date == today }
             if (candidates.isEmpty() || !hasTodayAlready) {
                 val pass2Text = runCatching {
                     recognizer.process(InputImage.fromBitmap(sourceBitmap, 0)).await()
                 }.onFailure { err ->
-                    ErrorLogger.logWarn("DateOcrEngine", "OCR laluan kedua gagal", err)
+                    AppErrorLogger.logWarn("OCR", "Laluan OCR kedua (imej asal) gagal.", err)
                 }.getOrNull()
 
                 if (pass2Text != null) {
@@ -138,7 +149,7 @@ object DateOcrEngine {
                 isNearKeyword = best?.nearKeyword ?: false
             )
         } catch (e: Exception) {
-            ErrorLogger.logError("DateOcrEngine", "Gagal jalankan OCR tarikh tulisan tangan", e)
+            AppErrorLogger.logError("OCR", "Gagal menjalankan OCR tarikh pada imej dokumen.", e)
             DateOcrResult(
                 detectedDate = null,
                 rawMatchedText = null,
@@ -210,10 +221,12 @@ object DateOcrEngine {
 
     private fun chooseBestCandidate(candidates: List<Candidate>, today: LocalDate): Candidate? {
         if (candidates.isEmpty()) return null
+
         val todayMatches = candidates.filter { it.date == today }
         if (todayMatches.isNotEmpty()) {
             return todayMatches.maxByOrNull { it.score }
         }
+
         return candidates.maxByOrNull { it.score }
     }
 

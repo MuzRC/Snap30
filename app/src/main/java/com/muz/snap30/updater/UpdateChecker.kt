@@ -1,7 +1,7 @@
 package com.muz.snap30.updater
 
 import com.muz.snap30.BuildConfig
-import com.muz.snap30.data.ErrorLogger
+import com.muz.snap30.data.AppErrorLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,19 +68,26 @@ object UpdateChecker {
         val currentCode = BuildConfig.VERSION_CODE
         val currentName = BuildConfig.VERSION_NAME
 
+        var jsonErr: Throwable? = null
+        var apiErr: Throwable? = null
+
         val remote = runCatching { fetchFromVersionJson() }
-            .onFailure { err ->
-                ErrorLogger.logWarn("UpdateChecker", "Gagal baca version.json, cuba GitHub Releases API", err)
-            }
+            .onFailure { jsonErr = it }
             .getOrNull()
             ?: runCatching { fetchFromGithubReleasesApi() }
-                .onFailure { err ->
-                    ErrorLogger.logError("UpdateChecker", "Semak update GitHub gagal sepenuhnya", err)
-                }
+                .onFailure { apiErr = it }
                 .getOrNull()
-            ?: return@withContext UpdateCheckResult.Error(
+
+        if (remote == null) {
+            AppErrorLogger.logError(
+                tag = "UPDATER",
+                message = "Gagal menyemak kemaskini daripada version.json dan GitHub Releases API.",
+                throwable = apiErr ?: jsonErr
+            )
+            return@withContext UpdateCheckResult.Error(
                 "Tidak dapat menghubungi pelayan GitHub. Semak sambungan internet dan cuba lagi."
             )
+        }
 
         val isNewer = when {
             remote.versionCode > 0 && currentCode > 0 -> remote.versionCode > currentCode

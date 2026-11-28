@@ -3,6 +3,7 @@ package com.muz.snap30.worker
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.muz.snap30.data.AppErrorLogger
 import com.muz.snap30.data.ScanRepository
 import com.muz.snap30.data.SettingsStore
 import java.time.LocalDate
@@ -18,6 +19,7 @@ class RetentionWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        AppErrorLogger.init(applicationContext)
         return runCatching {
             val settings = SettingsStore(applicationContext).current
             val repo = ScanRepository(applicationContext)
@@ -38,10 +40,10 @@ class RetentionWorker(
                 NotificationHelper.cancelRetentionReminder(applicationContext)
             }
 
-            // Pastikan jadual pagi sentiasa aktif walaupun telefon tidak dibuka beberapa hari
             ReminderScheduler.scheduleAll(applicationContext)
             Result.success()
-        }.getOrElse {
+        }.getOrElse { err ->
+            AppErrorLogger.logError("RETENTION", "Semakan latar belakang rekod >30 hari gagal.", err)
             Result.retry()
         }
     }

@@ -6,10 +6,11 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.muz.snap30.Snap30App
+import com.muz.snap30.data.AppErrorLogger
 import com.muz.snap30.data.AppSettings
 import com.muz.snap30.data.AppThemeMode
 import com.muz.snap30.data.CompressQuality
-import com.muz.snap30.data.ErrorLogger
+import com.muz.snap30.data.ErrorLogSnapshot
 import com.muz.snap30.data.FormatUtils
 import com.muz.snap30.data.ImageFilterMode
 import com.muz.snap30.data.ScanRecord
@@ -123,14 +124,14 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
     private val _showSettingsSheet = MutableStateFlow(false)
     val showSettingsSheet: StateFlow<Boolean> = _showSettingsSheet.asStateFlow()
 
+    private val _showErrorLogDialog = MutableStateFlow(false)
+    val showErrorLogDialog: StateFlow<Boolean> = _showErrorLogDialog.asStateFlow()
+
+    private val _errorLogSnapshot = MutableStateFlow(ErrorLogSnapshot(emptyList(), "", 0, 0L))
+    val errorLogSnapshot: StateFlow<ErrorLogSnapshot> = _errorLogSnapshot.asStateFlow()
+
     private val _updateCheckState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
     val updateCheckState: StateFlow<UpdateCheckUiState> = _updateCheckState.asStateFlow()
-
-    private val _errorLogText = MutableStateFlow("")
-    val errorLogText: StateFlow<String> = _errorLogText.asStateFlow()
-
-    private val _errorLogSizeBytes = MutableStateFlow(0L)
-    val errorLogSizeBytes: StateFlow<Long> = _errorLogSizeBytes.asStateFlow()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -181,46 +182,51 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
         _showSettingsSheet.value = open
     }
 
-    fun openRecordViewer(record: ScanRecord?) {
-        _viewingRecord.value = record
+    fun openErrorLogDialog(open: Boolean) {
+        if (open) {
+            refreshErrorLog()
+        }
+        _showErrorLogDialog.value = open
     }
-
-    // --- Error Log & Diagnostik ---
 
     fun refreshErrorLog() {
         viewModelScope.launch(Dispatchers.IO) {
-            val text = ErrorLogger.readLogText(appContext)
-            val size = ErrorLogger.getLogSizeBytes(appContext)
-            withContext(Dispatchers.Main) {
-                _errorLogText.value = text
-                _errorLogSizeBytes.value = size
-            }
+            val snap = AppErrorLogger.readSnapshot()
+            _errorLogSnapshot.value = snap
         }
     }
 
     fun clearErrorLog() {
         viewModelScope.launch(Dispatchers.IO) {
-            ErrorLogger.clearLog(appContext)
+            AppErrorLogger.clearLogs()
+            val snap = AppErrorLogger.readSnapshot()
+            _errorLogSnapshot.value = snap
             withContext(Dispatchers.Main) {
-                _errorLogText.value = ""
-                _errorLogSizeBytes.value = 0L
-                showMessage("Error log telah dibersihkan.")
+                showMessage("Semua rekod log ralat telah dipadam.")
             }
         }
     }
 
-    fun prepareErrorLogTxtForShare(onReady: (File) -> Unit) {
+    fun prepareErrorLogShareFile(onReady: (File) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            val res = runCatching { ErrorLogger.createShareableTxtFile(appContext) }
+            val stamp = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+            val target = File(repository.getExportCacheDir(), "Snap30_ErrorLog_$stamp.txt")
+            val result = runCatching {
+                AppErrorLogger.exportToReadableTextFile(target)
+            }
             withContext(Dispatchers.Main) {
-                res.onSuccess { file ->
+                result.onSuccess { file ->
                     onReady(file)
                 }.onFailure { err ->
-                    ErrorLogger.logError("Snap30ViewModel", "Gagal jana fail error log .txt", err)
-                    showMessage("Gagal menyediakan fail error log (.txt).")
+                    AppErrorLogger.logError("ERROR_LOG", "Gagal menjana fail teks log ralat untuk dikongsi.", err)
+                    showMessage("Gagal mengeksport log ralat.")
                 }
             }
         }
+    }
+
+    fun openRecordViewer(record: ScanRecord?) {
+        _viewingRecord.value = record
     }
 
     // --- Mod Tekan Lama (Multi-Select di Grid) ---
@@ -245,7 +251,7 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                     ImageCompressor.decodeNormalizedBitmap(appContext, uri, maxDimensionPx = 2200)
                 }
                 if (sourceBmp == null) {
-                    ErrorLogger.logError("Snap30ViewModel", "Gagal decode bitmap daripada Uri: $uri")
+                    AppErrorLogger.logError("IMAGE", "Gagal nyahkod imej daripada URI: $uri")
                     showMessage("Gagal membaca gambar. Sila cuba scan semula.")
                     return@launch
                 }
@@ -289,7 +295,7 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                     isAnalyzingOcr = false
                 )
             } catch (e: Exception) {
-                ErrorLogger.logError("Snap30ViewModel", "Ralat memproses gambar selepas scan/import", e)
+                AppErrorLogger.logError("IMAGE", "Ralat memproses gambar yang baru discan/diimport.", e)
                 showMessage("Ralat memproses gambar: ${e.localizedMessage ?: "Sila cuba lagi."}")
             } finally {
                 _isDecodingScan.value = false
@@ -303,21 +309,28 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             _pendingPreview.value = current.copy(filterMode = filterMode, isReprocessing = true)
-            val result = withContext(Dispatchers.Default) {
-                ImageCompressor.prepareCompressedPreview(
-                    sourceBitmap = current.sourceBitmap,
-                    quality = current.quality,
-                    filterMode = filterMode
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    ImageCompressor.prepareCompressedPreview(
+                        sourceBitmap = current.sourceBitmap,
+                        quality = current.quality,
+                        filterMode = filterMode
+                    )
+                }
+            }.onSuccess { result ->
+                _pendingPreview.value = _pendingPreview.value?.copy(
+                    previewBitmap = result.previewBitmap,
+                    jpegBytes = result.jpegBytes,
+                    imageWidth = result.width,
+                    imageHeight = result.height,
+                    filterMode = filterMode,
+                    isReprocessing = false
                 )
+            }.onFailure { err ->
+                AppErrorLogger.logError("COMPRESS", "Gagal menukar penapis pratonton ($filterMode).", err)
+                _pendingPreview.value = _pendingPreview.value?.copy(isReprocessing = false)
+                showMessage("Gagal menapis gambar.")
             }
-            _pendingPreview.value = _pendingPreview.value?.copy(
-                previewBitmap = result.previewBitmap,
-                jpegBytes = result.jpegBytes,
-                imageWidth = result.width,
-                imageHeight = result.height,
-                filterMode = filterMode,
-                isReprocessing = false
-            )
         }
     }
 
@@ -360,7 +373,7 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                 val extra = if (targetDate.isAfter(today)) " (Gambar Awal)" else ""
                 showMessage("Disimpan: ${savedRecord.formattedDisplayDate()}$extra • $sizeText")
             } catch (e: Exception) {
-                ErrorLogger.logError("Snap30ViewModel", "Gagal simpan gambar untuk tarikh $targetDate", e)
+                AppErrorLogger.logError("STORAGE", "Gagal menyimpan gambar ke tarikh $targetDate.", e)
                 _pendingPreview.value = _pendingPreview.value?.copy(isSaving = false)
                 showMessage("Gagal menyimpan gambar: ${e.localizedMessage ?: "Cuba lagi."}")
             }
@@ -447,7 +460,7 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                         showMessage("Tiada gambar ditemui untuk dieksport.")
                     }
                 }.onFailure { err ->
-                    ErrorLogger.logError("Snap30ViewModel", "Gagal export ZIP", err)
+                    AppErrorLogger.logError("EXPORT_ZIP", "Gagal mengeksport arkib ke fail ZIP.", err)
                     showMessage("Gagal export ZIP: ${err.localizedMessage ?: "Cuba lagi."}")
                 }
             }
@@ -472,7 +485,7 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                     clearDateSelection()
                     onReady(pdfFile)
                 }.onFailure { err ->
-                    ErrorLogger.logError("Snap30ViewModel", "Gagal membina PDF gabungan", err)
+                    AppErrorLogger.logError("EXPORT_PDF", "Gagal membina PDF gabungan (${targetRecords.size} hari).", err)
                     showMessage("Gagal membina PDF: ${err.localizedMessage ?: "Cuba lagi."}")
                 }
             }
@@ -515,7 +528,9 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
             _updateCheckState.value = UpdateCheckUiState.Checking
             val res = UpdateChecker.checkForUpdate()
             _updateCheckState.value = UpdateCheckUiState.Done(res)
-            refreshErrorLog()
+            if (res is UpdateCheckResult.Error) {
+                refreshErrorLog()
+            }
         }
     }
 

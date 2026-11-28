@@ -24,20 +24,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
@@ -87,6 +88,7 @@ import com.muz.snap30.BuildConfig
 import com.muz.snap30.data.AppSettings
 import com.muz.snap30.data.AppThemeMode
 import com.muz.snap30.data.CompressQuality
+import com.muz.snap30.data.ErrorLogSnapshot
 import com.muz.snap30.data.FormatUtils
 import com.muz.snap30.data.ScanRecord
 import com.muz.snap30.data.ScanRepository
@@ -499,10 +501,10 @@ fun SettingsSheet(
     settings: AppSettings,
     summary: StorageSummary,
     permissionHealth: PermissionHealthStatus,
+    errorLogCount: Int,
+    errorLogSizeBytes: Long,
     updateCheckState: UpdateCheckUiState,
     updateDownloadState: UpdateDownloadState,
-    errorLogText: String,
-    errorLogSizeBytes: Long,
     onQualityChange: (CompressQuality) -> Unit,
     onThemeChange: (AppThemeMode) -> Unit,
     onReminderToggle: (Boolean) -> Unit,
@@ -513,17 +515,13 @@ fun SettingsSheet(
     onRequestInstallPerm: () -> Unit,
     onExportAllZip: () -> Unit,
     onOpenExpired: () -> Unit,
+    onOpenErrorLog: () -> Unit,
     onCheckUpdate: () -> Unit,
     onStartUpdateDownload: (RemoteUpdateInfo) -> Unit,
     onCancelUpdateDownload: () -> Unit,
     onInstallReadyApk: (String) -> Unit,
-    onRefreshErrorLog: () -> Unit,
-    onShareErrorLogTxt: () -> Unit,
-    onClearErrorLog: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var showErrorLogDialog by remember { mutableStateOf(false) }
-
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -646,68 +644,35 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // 5. Error Log & Diagnostik (Simpan & Kongsi sebagai .txt)
-            Card(
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                )
+            // 5. Diagnostik & Log Ralat (Error Log)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Icon(
+                    imageVector = Icons.Rounded.BugReport,
+                    contentDescription = null,
+                    tint = if (errorLogCount > 0) SnapColors.YellowNotice else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Log Ralat (Error Log)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (errorLogCount > 0) {
+                            "$errorLogCount ralat direkodkan • ${FormatUtils.formatFileSize(errorLogSizeBytes)}"
+                        } else {
+                            "Tiada ralat direkodkan buat masa ini."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenErrorLog,
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.BugReport,
-                            contentDescription = null,
-                            tint = if (errorLogSizeBytes > 0L) SnapColors.YellowNotice else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Error Log & Diagnostik",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (errorLogSizeBytes > 0L) {
-                                    "Log ralat tersimpan (${FormatUtils.formatFileSize(errorLogSizeBytes)})"
-                                } else {
-                                    "Tiada ralat direkodkan setakat ini."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                onRefreshErrorLog()
-                                showErrorLogDialog = true
-                            },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Lihat Log")
-                        }
-                        Button(
-                            onClick = onShareErrorLogTxt,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Kongsi .txt")
-                        }
-                    }
+                    Text("Buka Log")
                 }
             }
 
@@ -857,115 +822,209 @@ fun SettingsSheet(
             }
         }
     }
-
-    if (showErrorLogDialog) {
-        ErrorLogViewerDialog(
-            logText = errorLogText,
-            logSizeBytes = errorLogSizeBytes,
-            onShareTxt = onShareErrorLogTxt,
-            onClear = onClearErrorLog,
-            onDismiss = { showErrorLogDialog = false }
-        )
-    }
 }
 
 @Composable
-private fun ErrorLogViewerDialog(
-    logText: String,
-    logSizeBytes: Long,
-    onShareTxt: () -> Unit,
-    onClear: () -> Unit,
+fun ErrorLogDialog(
+    snapshot: ErrorLogSnapshot,
+    onRefresh: () -> Unit,
+    onCopyAll: (String) -> Unit,
+    onShareLogFile: () -> Unit,
+    onClearLogs: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showClearConfirm by remember { mutableStateOf(false) }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .heightIn(min = 280.dp, max = 560.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                // Bar Atas Log Ralat
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Error Log Snap30",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (logSizeBytes > 0L) {
-                                "Saiz: ${FormatUtils.formatFileSize(logSizeBytes)}"
-                            } else {
-                                "Kosong (Tiada ralat)"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Tutup")
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                        .padding(10.dp)
-                ) {
-                    val vScroll = rememberScrollState()
-                    val hScroll = rememberScrollState()
-                    Text(
-                        text = logText.ifBlank { "Tiada ralat direkodkan setakat ini.\n\nSemua ralat crash, OCR, storan, atau kemaskini akan direkodkan secara automatik di sini." },
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
+                    Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(vScroll)
-                            .horizontalScroll(hScroll)
-                    )
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Tutup")
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Log Ralat (Error Log)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${snapshot.entryCount} rekod • ${FormatUtils.formatFileSize(snapshot.fileSizeBytes)} • Terkini di atas",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = onRefresh) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Muat Semula")
+                        }
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onClear,
-                        enabled = logSizeBytes > 0L,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
+                // Kandungan Log
+                if (snapshot.entriesNewestFirst.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(28.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Padam Log")
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = SnapColors.GreenOk,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = "Tiada Ralat Direkodkan",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Semua ralat (OCR, Scan, Storan, Peringatan, Updater & Crash) akan direkodkan secara automatik di sini.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Button(
-                        onClick = onShareTxt,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Kongsi .txt")
+                        item { Spacer(modifier = Modifier.height(6.dp)) }
+                        items(snapshot.entriesNewestFirst) { entry ->
+                            val isCrash = entry.contains("[CRASH]")
+                            val isWarn = entry.contains("[WARN]")
+                            val accent = when {
+                                isCrash -> SnapColors.RedWarning
+                                isWarn -> SnapColors.YellowNotice
+                                else -> MaterialTheme.colorScheme.error
+                            }
+                            Card(
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                ),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = entry,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                        item { Spacer(modifier = Modifier.height(8.dp)) }
+                    }
+                }
+
+                // Bar Tindakan Bawah (Salin, Kongsi .txt, Padam)
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onCopyAll(snapshot.rawTextNewestFirst) },
+                            enabled = snapshot.entryCount > 0,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Salin")
+                        }
+                        Button(
+                            onClick = onShareLogFile,
+                            enabled = snapshot.entryCount > 0,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Kongsi .txt")
+                        }
+                        OutlinedButton(
+                            onClick = { showClearConfirm = true },
+                            enabled = snapshot.entryCount > 0,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Delete,
+                                contentDescription = "Padam Log",
+                                tint = if (snapshot.entryCount > 0) SnapColors.RedWarning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Padam Semua Log Ralat?") },
+            text = { Text("Semua ${snapshot.entryCount} rekod ralat dalam simpanan app akan dikosongkan.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearLogs()
+                    }
+                ) {
+                    Text("Ya, Padam", color = SnapColors.RedWarning, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 }
 

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.UserManager
+import com.muz.snap30.data.AppErrorLogger
 
 /**
  * Memulihkan jadual peringatan 06:00-08:00 dan kerja semakan >30 hari secara automatik
@@ -27,10 +28,13 @@ class BootReceiver : BroadcastReceiver() {
         val um = context.getSystemService(Context.USER_SERVICE) as? UserManager
         if (um != null && !um.isUserUnlocked) return
 
+        AppErrorLogger.init(context)
         runCatching {
             NotificationHelper.ensureChannels(context)
             ReminderScheduler.scheduleAll(context)
             ReminderScheduler.ensureRetentionWorkScheduled(context)
+        }.onFailure { err ->
+            AppErrorLogger.logError("BOOT", "Gagal memulihkan jadual peringatan selepas acara sistem ($action).", err)
         }
     }
 }
