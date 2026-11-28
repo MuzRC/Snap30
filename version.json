@@ -1,12 +1,12 @@
 {
-  "versionCode": 24,
-  "versionName": "1.0.24",
-  "latestVersion": "1.0.24",
-  "fileName": "Snap30-v1.0.24-signed.apk",
-  "apkUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.24/Snap30-v1.0.24-signed.apk",
-  "downloadUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.24/Snap30-v1.0.24-signed.apk",
+  "versionCode": 26,
+  "versionName": "1.0.26",
+  "latestVersion": "1.0.26",
+  "fileName": "Snap30-v1.0.26-signed.apk",
+  "apkUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.26/Snap30-v1.0.26-signed.apk",
+  "downloadUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.26/Snap30-v1.0.26-signed.apk",
   "size": 2754890,
-  "sha256": "35c1b77a05ed2e83bf959e2b449a8b2c975215021aeee7e35c2338e911d95b4c",
-  "releaseNotes": "- Add files via upload\n- Delete app/src/main/java/com/muz/snap30/engine/DateOcrEngine.kt\n- Add files via upload\n- chore: kemaskini version.json ke v1.0.20 (build 20) [skip ci]",
+  "sha256": "5d7e8b901502b0145d1a54af91e7c0ea2328dfe52b4cc4b4be0e9937be79eec4",
+  "releaseNotes": "- Add files via upload\n- chore: kemaskini version.json ke v1.0.24 (build 24) [skip ci]",
   "updatedAt": "2026-11-28"
 }
