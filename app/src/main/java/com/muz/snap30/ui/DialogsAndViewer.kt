@@ -1,0 +1,823 @@
+package com.muz.snap30.ui
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.muz.snap30.BuildConfig
+import com.muz.snap30.data.AppSettings
+import com.muz.snap30.data.AppThemeMode
+import com.muz.snap30.data.CompressQuality
+import com.muz.snap30.data.FormatUtils
+import com.muz.snap30.data.ScanRecord
+import com.muz.snap30.data.ScanRepository
+import com.muz.snap30.data.StorageSummary
+import com.muz.snap30.engine.ImageCompressor
+import com.muz.snap30.ui.theme.SnapColors
+import com.muz.snap30.updater.RemoteUpdateInfo
+import com.muz.snap30.updater.UpdateCheckResult
+import com.muz.snap30.updater.UpdateDownloadState
+import com.muz.snap30.viewmodel.UpdateCheckUiState
+import com.muz.snap30.worker.PermissionHealthStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.LocalDate
+
+@Composable
+fun RecordViewerDialog(
+    record: ScanRecord,
+    file: File,
+    onTogglePin: () -> Unit,
+    onUpdateNote: (String) -> Unit,
+    onShare: () -> Unit,
+    onRescanReplace: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var bmp by remember(file.absolutePath, record.savedAtMillis) { mutableStateOf<Bitmap?>(null) }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var showNoteDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(file.absolutePath, record.savedAtMillis) {
+        bmp = withContext(Dispatchers.IO) { ImageCompressor.decodeFullForViewer(file, 2200) }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFF0A0F0F)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                // Bar Atas Viewer
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Tutup", tint = Color.White)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = record.formattedDisplayDate(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        val pinTag = if (record.isPinned) " • Dikunci (Pin)" else ""
+                        Text(
+                            text = "${FormatUtils.formatFileSize(record.fileSizeBytes)}$pinTag",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                    }
+                    IconButton(onClick = { showNoteDialog = true }) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Edit Catatan", tint = Color.White)
+                    }
+                }
+
+                // Catatan 1-baris jika wujud
+                if (record.note.isNotBlank()) {
+                    Surface(
+                        color = Color.White.copy(alpha = 0.1f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Catatan: ${record.note}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                // Paparan Gambar Zoom
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newScale = (scale * zoom).coerceIn(1f, 4.5f)
+                                scale = newScale
+                                offset = if (newScale > 1f) {
+                                    Offset(offset.x + pan.x, offset.y + pan.y)
+                                } else {
+                                    Offset.Zero
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp!!.asImageBitmap(),
+                            contentDescription = record.dateIso,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y
+                                )
+                        )
+                    } else {
+                        CircularProgressIndicator(color = Color.White)
+                    }
+                }
+
+                // 4 Butang Tindakan Bawah
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF101919))
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    ViewerActionItem(
+                        icon = Icons.Rounded.PushPin,
+                        label = if (record.isPinned) "Buka Pin" else "Pin",
+                        tint = if (record.isPinned) Color(0xFFFBBF24) else Color.White,
+                        onClick = onTogglePin
+                    )
+                    ViewerActionItem(
+                        icon = Icons.Rounded.Share,
+                        label = "Kongsi",
+                        tint = Color.White,
+                        onClick = onShare
+                    )
+                    ViewerActionItem(
+                        icon = Icons.Rounded.DocumentScanner,
+                        label = "Scan Ganti",
+                        tint = Color(0xFF2DD4BF),
+                        onClick = onRescanReplace
+                    )
+                    ViewerActionItem(
+                        icon = Icons.Rounded.Delete,
+                        label = "Padam",
+                        tint = Color(0xFFF87171),
+                        onClick = { showDeleteConfirm = true }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showNoteDialog) {
+        var noteText by remember(record.note) { mutableStateOf(record.note) }
+        AlertDialog(
+            onDismissRequest = { showNoteDialog = false },
+            title = { Text("Catatan Rekod") },
+            text = {
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it.take(120) },
+                    placeholder = { Text("Taip nota ringkas (1 baris)...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateNote(noteText)
+                        showNoteDialog = false
+                    }
+                ) {
+                    Text("Simpan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNoteDialog = false }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Padam Gambar?") },
+            text = { Text("Gambar borang tarikh ${record.formattedDisplayDate()} akan dipadam secara kekal daripada Snap30.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    }
+                ) {
+                    Text("Ya, Padam", color = SnapColors.RedWarning, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ViewerActionItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    TextButton(onClick = onClick) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(label, color = tint, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExpiredCleanupSheet(
+    expiredRecords: List<ScanRecord>,
+    retentionDays: Int,
+    repository: ScanRepository,
+    onTogglePin: (LocalDate) -> Unit,
+    onExportExpiredZip: (List<LocalDate>) -> Unit,
+    onConfirmDeleteAll: (List<LocalDate>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var showStep2Confirm by remember { mutableStateOf(false) }
+    val totalBytes = remember(expiredRecords) { expiredRecords.sumOf { it.fileSizeBytes } }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Rekod Melebihi $retentionDays Hari",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = if (expiredRecords.isEmpty()) {
+                    "Tiada gambar yang melebihi $retentionDays hari buat masa ini."
+                } else {
+                    "${expiredRecords.size} gambar (${FormatUtils.formatFileSize(totalBytes)}) sedia disemak. Tekan ikon Pin untuk kekalkan mana-mana tarikh penting."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (expiredRecords.isNotEmpty()) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(expiredRecords, key = { it.dateIso }) { rec ->
+                        ExpiredItemRow(
+                            record = rec,
+                            file = repository.getFileForRecord(rec),
+                            onPinClick = { onTogglePin(rec.localDate) }
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { onExportExpiredZip(expiredRecords.map { it.localDate }) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Backup ke ZIP Dulu (Pilihan)")
+                }
+
+                Button(
+                    onClick = { showStep2Confirm = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SnapColors.RedWarning)
+                ) {
+                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Padam (${expiredRecords.size} Fail)", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    if (showStep2Confirm && expiredRecords.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showStep2Confirm = false },
+            title = { Text("Sahkan Pemadaman Kekal") },
+            text = {
+                Text(
+                    "Pasti mahu padam ${expiredRecords.size} gambar (${FormatUtils.formatFileSize(totalBytes)}) " +
+                        "secara kekal? Fail yang telah di-Pin tidak akan terjejas."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showStep2Confirm = false
+                        onConfirmDeleteAll(expiredRecords.map { it.localDate })
+                    }
+                ) {
+                    Text("Ya, Padam Semua", color = SnapColors.RedWarning, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStep2Confirm = false }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ExpiredItemRow(
+    record: ScanRecord,
+    file: File,
+    onPinClick: () -> Unit
+) {
+    var thumb by remember(file.absolutePath) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(file.absolutePath) {
+        thumb = withContext(Dispatchers.IO) { ImageCompressor.decodeThumbnail(file, 140) }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                if (thumb != null) {
+                    Image(
+                        bitmap = thumb!!.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = record.formattedDisplayDate(),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Umur ${record.ageDaysFrom()} hari • ${FormatUtils.formatFileSize(record.fileSizeBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = onPinClick) {
+                Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Pin")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsSheet(
+    settings: AppSettings,
+    summary: StorageSummary,
+    permissionHealth: PermissionHealthStatus,
+    updateCheckState: UpdateCheckUiState,
+    updateDownloadState: UpdateDownloadState,
+    onQualityChange: (CompressQuality) -> Unit,
+    onThemeChange: (AppThemeMode) -> Unit,
+    onReminderToggle: (Boolean) -> Unit,
+    onBiometricToggle: (Boolean) -> Unit,
+    onRequestNotification: () -> Unit,
+    onRequestExactAlarm: () -> Unit,
+    onRequestBatteryOpt: () -> Unit,
+    onRequestInstallPerm: () -> Unit,
+    onExportAllZip: () -> Unit,
+    onOpenExpired: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onStartUpdateDownload: (RemoteUpdateInfo) -> Unit,
+    onCancelUpdateDownload: () -> Unit,
+    onInstallReadyApk: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Tetapan Snap30",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+
+            // 1. Kualiti Compress
+            Text("Kualiti Compress (JPEG)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompressQuality.entries.forEach { q ->
+                    FilterChip(
+                        selected = settings.compressQuality == q,
+                        onClick = { onQualityChange(q) },
+                        label = { Text("${q.label} (${q.approxSizeLabel})", style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // 2. Peringatan Pagi & Kesihatan Peringatan
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Peringatan Pagi (06:00–08:00)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "High Priority (ping lembut) selang 1 jam jika borang hari ini belum discan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = settings.reminderEnabled, onCheckedChange = onReminderToggle)
+            }
+
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Kesihatan Peringatan & Sistem", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    HealthStatusRow("Notifikasi", permissionHealth.hasNotification, onRequestNotification)
+                    HealthStatusRow("Jadual Tepat (Exact Alarm)", permissionHealth.hasExactAlarm, onRequestExactAlarm)
+                    HealthStatusRow("Abaikan Sekatan Bateri", permissionHealth.isBatteryUnrestricted, onRequestBatteryOpt)
+                    HealthStatusRow("Pasang Kemaskini APK", permissionHealth.canInstallApk, onRequestInstallPerm)
+                }
+            }
+
+            HorizontalDivider()
+
+            // 3. Kunci Biometrik & Tema
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Kunci App (Cap Jari / PIN)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Minta pengesahan peranti setiap kali membuka Snap30.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = settings.biometricLockEnabled, onCheckedChange = onBiometricToggle)
+            }
+
+            Text("Tema Paparan", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = settings.themeMode == mode,
+                        onClick = { onThemeChange(mode) },
+                        label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // 4. Storan & Backup ZIP
+            Text(
+                text = "Arkib Private (${summary.totalCount} gambar • ${FormatUtils.formatFileSize(summary.totalBytes)})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onExportAllZip,
+                    enabled = summary.totalCount > 0,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.FolderZip, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Export ZIP")
+                }
+                OutlinedButton(
+                    onClick = onOpenExpired,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Semak >${settings.retentionDays} Hari (${summary.expiredUnpinnedCount})")
+                }
+            }
+
+            HorizontalDivider()
+
+            // 5. Kemaskini Manual dari GitHub Releases (MuzRC/Snap30)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Kemaskini Aplikasi (GitHub)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Versi semasa: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onCheckUpdate,
+                    enabled = updateCheckState !is UpdateCheckUiState.Checking &&
+                        updateDownloadState !is UpdateDownloadState.Downloading,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Semak Update")
+                }
+            }
+
+            // Paparan Keputusan Semakan Update
+            when (updateCheckState) {
+                is UpdateCheckUiState.Checking -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("Menyemak versi terkini di GitHub...", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                is UpdateCheckUiState.Done -> {
+                    when (val res = updateCheckState.result) {
+                        is UpdateCheckResult.UpToDate -> {
+                            Text(
+                                text = "Snap30 sudah menggunakan versi terkini (v${res.currentVersion}).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SnapColors.GreenOk,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        is UpdateCheckResult.Error -> {
+                            Text(
+                                text = res.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SnapColors.RedWarning
+                            )
+                        }
+                        is UpdateCheckResult.UpdateAvailable -> {
+                            val info = res.info
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    val sizeLabel = if (info.expectedSizeBytes > 0L) {
+                                        " • ${FormatUtils.formatFileSize(info.expectedSizeBytes)}"
+                                    } else ""
+                                    Text(
+                                        text = "Versi Baharu: v${info.versionName}$sizeLabel",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = info.releaseNotes,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    if (updateDownloadState !is UpdateDownloadState.Downloading &&
+                                        updateDownloadState !is UpdateDownloadState.Verifying
+                                    ) {
+                                        Button(
+                                            onClick = { onStartUpdateDownload(info) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Muat Turun & Pasang")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                UpdateCheckUiState.Idle -> Unit
+            }
+
+            // Status Muat Turun Latar Belakang
+            when (updateDownloadState) {
+                is UpdateDownloadState.Downloading -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Memuat turun v${updateDownloadState.versionName}: " +
+                                    "${FormatUtils.formatFileSize(updateDownloadState.downloadedBytes)} / " +
+                                    FormatUtils.formatFileSize(updateDownloadState.totalBytes),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            TextButton(onClick = onCancelUpdateDownload) {
+                                Text("Batal", color = SnapColors.RedWarning)
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { updateDownloadState.progressFraction },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                is UpdateDownloadState.Verifying -> {
+                    Text(
+                        text = "Mengesahkan saiz tepat & SHA-256 APK...",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                is UpdateDownloadState.ReadyToInstall -> {
+                    Button(
+                        onClick = { onInstallReadyApk(updateDownloadState.apkPath) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Pasang Snap30 v${updateDownloadState.versionName} (${FormatUtils.formatFileSize(updateDownloadState.apkSizeBytes)})")
+                    }
+                }
+                is UpdateDownloadState.Failed -> {
+                    Text(
+                        text = "Ralat muat turun: ${updateDownloadState.message}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SnapColors.RedWarning
+                    )
+                }
+                UpdateDownloadState.Idle -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun HealthStatusRow(
+    label: String,
+    ok: Boolean,
+    onFix: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
+            contentDescription = null,
+            tint = if (ok) SnapColors.GreenOk else SnapColors.YellowNotice,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f)
+        )
+        if (!ok) {
+            TextButton(onClick = onFix) {
+                Text("Baiki", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            }
+        } else {
+            Text(
+                text = "Aktif",
+                style = MaterialTheme.typography.labelSmall,
+                color = SnapColors.GreenOk,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
