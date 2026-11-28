@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,9 +26,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -73,8 +77,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.muz.snap30.BuildConfig
@@ -132,7 +138,6 @@ fun RecordViewerDialog(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // Bar Atas Viewer
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -161,7 +166,6 @@ fun RecordViewerDialog(
                     }
                 }
 
-                // Catatan 1-baris jika wujud
                 if (record.note.isNotBlank()) {
                     Surface(
                         color = Color.White.copy(alpha = 0.1f),
@@ -179,7 +183,6 @@ fun RecordViewerDialog(
                     }
                 }
 
-                // Paparan Gambar Zoom
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -216,7 +219,6 @@ fun RecordViewerDialog(
                     }
                 }
 
-                // 4 Butang Tindakan Bawah
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -499,6 +501,8 @@ fun SettingsSheet(
     permissionHealth: PermissionHealthStatus,
     updateCheckState: UpdateCheckUiState,
     updateDownloadState: UpdateDownloadState,
+    errorLogText: String,
+    errorLogSizeBytes: Long,
     onQualityChange: (CompressQuality) -> Unit,
     onThemeChange: (AppThemeMode) -> Unit,
     onReminderToggle: (Boolean) -> Unit,
@@ -513,8 +517,13 @@ fun SettingsSheet(
     onStartUpdateDownload: (RemoteUpdateInfo) -> Unit,
     onCancelUpdateDownload: () -> Unit,
     onInstallReadyApk: (String) -> Unit,
+    onRefreshErrorLog: () -> Unit,
+    onShareErrorLogTxt: () -> Unit,
+    onClearErrorLog: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showErrorLogDialog by remember { mutableStateOf(false) }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -637,7 +646,74 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // 5. Kemaskini Manual dari GitHub Releases (MuzRC/Snap30)
+            // 5. Error Log & Diagnostik (Simpan & Kongsi sebagai .txt)
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BugReport,
+                            contentDescription = null,
+                            tint = if (errorLogSizeBytes > 0L) SnapColors.YellowNotice else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Error Log & Diagnostik",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (errorLogSizeBytes > 0L) {
+                                    "Log ralat tersimpan (${FormatUtils.formatFileSize(errorLogSizeBytes)})"
+                                } else {
+                                    "Tiada ralat direkodkan setakat ini."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                onRefreshErrorLog()
+                                showErrorLogDialog = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Lihat Log")
+                        }
+                        Button(
+                            onClick = onShareErrorLogTxt,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Kongsi .txt")
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 6. Kemaskini Manual dari GitHub Releases (MuzRC/Snap30)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -662,7 +738,6 @@ fun SettingsSheet(
                 }
             }
 
-            // Paparan Keputusan Semakan Update
             when (updateCheckState) {
                 is UpdateCheckUiState.Checking -> {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -731,7 +806,6 @@ fun SettingsSheet(
                 UpdateCheckUiState.Idle -> Unit
             }
 
-            // Status Muat Turun Latar Belakang
             when (updateDownloadState) {
                 is UpdateDownloadState.Downloading -> {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -780,6 +854,116 @@ fun SettingsSheet(
                     )
                 }
                 UpdateDownloadState.Idle -> Unit
+            }
+        }
+    }
+
+    if (showErrorLogDialog) {
+        ErrorLogViewerDialog(
+            logText = errorLogText,
+            logSizeBytes = errorLogSizeBytes,
+            onShareTxt = onShareErrorLogTxt,
+            onClear = onClearErrorLog,
+            onDismiss = { showErrorLogDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ErrorLogViewerDialog(
+    logText: String,
+    logSizeBytes: Long,
+    onShareTxt: () -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(min = 280.dp, max = 560.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Error Log Snap30",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (logSizeBytes > 0L) {
+                                "Saiz: ${FormatUtils.formatFileSize(logSizeBytes)}"
+                            } else {
+                                "Kosong (Tiada ralat)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Tutup")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                        .padding(10.dp)
+                ) {
+                    val vScroll = rememberScrollState()
+                    val hScroll = rememberScrollState()
+                    Text(
+                        text = logText.ifBlank { "Tiada ralat direkodkan setakat ini.\n\nSemua ralat crash, OCR, storan, atau kemaskini akan direkodkan secara automatik di sini." },
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(vScroll)
+                            .horizontalScroll(hScroll)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onClear,
+                        enabled = logSizeBytes > 0L,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Padam Log")
+                    }
+                    Button(
+                        onClick = onShareTxt,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Kongsi .txt")
+                    }
+                }
             }
         }
     }

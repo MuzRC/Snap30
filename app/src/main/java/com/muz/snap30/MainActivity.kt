@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.muz.snap30.data.ErrorLogger
 import com.muz.snap30.data.ScanRecord
 import com.muz.snap30.engine.ScanLauncherHelper
 import com.muz.snap30.ui.BiometricLockScreen
@@ -76,7 +77,9 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        val os = runCatching { contentResolver.openOutputStream(uri) }.getOrNull()
+        val os = runCatching { contentResolver.openOutputStream(uri) }
+            .onFailure { err -> ErrorLogger.logError("MainActivity", "Gagal buka OutputStream ZIP", err) }
+            .getOrNull()
         if (os != null) {
             viewModel.exportZipToStream(pendingZipDates, os)
         } else {
@@ -107,6 +110,8 @@ class MainActivity : AppCompatActivity() {
             val showSettingsSheet by viewModel.showSettingsSheet.collectAsState()
             val updateCheckState by viewModel.updateCheckState.collectAsState()
             val updateDownloadState by viewModel.updateDownloadState.collectAsState()
+            val errorLogText by viewModel.errorLogText.collectAsState()
+            val errorLogSizeBytes by viewModel.errorLogSizeBytes.collectAsState()
             val snackbarMessage by viewModel.snackbarMessage.collectAsState()
 
             val snackbarHostState = remember { SnackbarHostState() }
@@ -118,7 +123,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Jika dibuka melalui notifikasi "Terus Scan" atau App Shortcut
             LaunchedEffect(isUnlockedState, settings.onboardingDone) {
                 if (isUnlockedState && settings.onboardingDone && pendingQuickScanOnStart) {
                     pendingQuickScanOnStart = false
@@ -126,7 +130,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Auto-tunjuk dialog biometrik semasa mula buka jika Kunci App aktif
             LaunchedEffect(settings.biometricLockEnabled) {
                 if (settings.biometricLockEnabled && !isUnlockedState) {
                     promptBiometricUnlock()
@@ -196,7 +199,6 @@ class MainActivity : AppCompatActivity() {
                             onInstallReadyApk = { path -> launchApkInstaller(File(path)) }
                         )
 
-                        // Viewer Gambar Penuh
                         viewingRecord?.let { rec ->
                             RecordViewerDialog(
                                 record = rec,
@@ -220,7 +222,6 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
-                        // Helaian Semak & Padam >30 Hari (Pengesahan Manual 2-Langkah)
                         if (showExpiredSheet) {
                             ExpiredCleanupSheet(
                                 expiredRecords = expiredRecords,
@@ -233,7 +234,6 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
-                        // Helaian Tetapan & Updater Manual
                         if (showSettingsSheet) {
                             SettingsSheet(
                                 settings = settings,
@@ -241,6 +241,8 @@ class MainActivity : AppCompatActivity() {
                                 permissionHealth = health,
                                 updateCheckState = updateCheckState,
                                 updateDownloadState = updateDownloadState,
+                                errorLogText = errorLogText,
+                                errorLogSizeBytes = errorLogSizeBytes,
                                 onQualityChange = { viewModel.setCompressQuality(it) },
                                 onThemeChange = { viewModel.setThemeMode(it) },
                                 onReminderToggle = { viewModel.setReminderEnabled(it) },
@@ -264,6 +266,17 @@ class MainActivity : AppCompatActivity() {
                                 onStartUpdateDownload = { info -> viewModel.startUpdateDownload(info) },
                                 onCancelUpdateDownload = { viewModel.cancelUpdateDownload() },
                                 onInstallReadyApk = { path -> launchApkInstaller(File(path)) },
+                                onRefreshErrorLog = { viewModel.refreshErrorLog() },
+                                onShareErrorLogTxt = {
+                                    viewModel.prepareErrorLogTxtForShare { txtFile ->
+                                        shareSingleFile(
+                                            file = txtFile,
+                                            mimeType = "text/plain",
+                                            chooserTitle = "Kongsi Error Log Snap30 (.txt)"
+                                        )
+                                    }
+                                },
+                                onClearErrorLog = { viewModel.clearErrorLog() },
                                 onDismiss = { viewModel.openSettingsSheet(false) }
                             )
                         }
@@ -298,15 +311,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // --- Pelancaran Pengimbas & Import ---
-
     private fun launchDocumentScanner(preferredDate: LocalDate?) {
         viewModel.setPreferredTargetDate(preferredDate)
         lifecycleScope.launch {
             val result = ScanLauncherHelper.prepareScanIntentSender(this@MainActivity)
             result.onSuccess { intentSender ->
-                scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                runCatching {
+                    scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                }.onFailure { err ->
+                    ErrorLogger.logError("MainActivity", "Gagal melancarkan ML Kit Document Scanner", err)
+                    viewModel.showMessage("Gagal melancarkan pengimbas dokumen.")
+                }
             }.onFailure { err ->
+                ErrorLogger.logError("MainActivity", "Pengimbas dokumen tidak dapat disediakan", err)
                 viewModel.showMessage(err.localizedMessage ?: "Gagal membuka pengimbas dokumen.")
             }
         }
@@ -316,8 +333,6 @@ class MainActivity : AppCompatActivity() {
         viewModel.setPreferredTargetDate(null)
         galleryImportLauncher.launch("image/*")
     }
-
-    // --- Export ZIP & Kongsi Fail ---
 
     private fun startZipExport(dates: List<LocalDate>, prefix: String) {
         pendingZipDates = dates
@@ -330,13 +345,19 @@ class MainActivity : AppCompatActivity() {
             viewModel.showMessage("Fail tidak ditemui.")
             return
         }
-        val uri = viewModel.repository.getShareUri(file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val uri = viewModel.repository.getShareUri(file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, chooserTitle))
+        }.onFailure { err ->
+            ErrorLogger.logError("MainActivity", "Gagal kongsi fail ${file.name}", err)
+            viewModel.showMessage("Gagal membuka menu kongsi.")
         }
-        startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
     private fun shareMultipleImages(dates: Set<LocalDate>, allRecords: List<ScanRecord>) {
@@ -384,12 +405,11 @@ class MainActivity : AppCompatActivity() {
         }
         runCatching {
             startActivity(UpdateDownloadService.createInstallApkIntent(this, apkFile))
-        }.onFailure {
+        }.onFailure { err ->
+            ErrorLogger.logError("MainActivity", "Gagal melancarkan pemasang APK", err)
             viewModel.showMessage("Gagal melancarkan pemasang APK.")
         }
     }
-
-    // --- Kebenaran Sistem (Persediaan Awal & Kesihatan Peringatan) ---
 
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -442,8 +462,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // --- Kunci Biometrik / PIN Peranti ---
-
     private fun canUseDeviceAuth(): Boolean {
         val bm = BiometricManager.from(this)
         val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -489,8 +507,8 @@ class MainActivity : AppCompatActivity() {
 
         runCatching {
             prompt.authenticate(builder.build())
-        }.onFailure {
-            // Sandaran selamat sekiranya peranti tiada kunci skrin aktif
+        }.onFailure { err ->
+            ErrorLogger.logWarn("MainActivity", "BiometricPrompt gagal dipaparkan, buka kunci sandaran", err)
             isUnlockedState = true
         }
     }

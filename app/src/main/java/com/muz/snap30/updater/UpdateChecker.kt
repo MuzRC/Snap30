@@ -1,6 +1,7 @@
 package com.muz.snap30.updater
 
 import com.muz.snap30.BuildConfig
+import com.muz.snap30.data.ErrorLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,10 +49,6 @@ sealed interface UpdateDownloadState {
     data class Failed(val message: String) : UpdateDownloadState
 }
 
-/**
- * Bas status global untuk memantau kemajuan muat turun update secara langsung di UI
- * walaupun pengguna keluar app atau skrin telefon padam.
- */
 object UpdateProgressBus {
     private val _state = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
     val state: StateFlow<UpdateDownloadState> = _state.asStateFlow()
@@ -65,18 +62,22 @@ object UpdateProgressBus {
     }
 }
 
-/**
- * Penyemak kemaskini manual yang membaca version.json dari GitHub MuzRC/Snap30
- * (dengan sandaran GitHub Releases API sekiranya version.json belum dijana).
- */
 object UpdateChecker {
 
     suspend fun checkForUpdate(): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentCode = BuildConfig.VERSION_CODE
         val currentName = BuildConfig.VERSION_NAME
 
-        val remote = runCatching { fetchFromVersionJson() }.getOrNull()
-            ?: runCatching { fetchFromGithubReleasesApi() }.getOrNull()
+        val remote = runCatching { fetchFromVersionJson() }
+            .onFailure { err ->
+                ErrorLogger.logWarn("UpdateChecker", "Gagal baca version.json, cuba GitHub Releases API", err)
+            }
+            .getOrNull()
+            ?: runCatching { fetchFromGithubReleasesApi() }
+                .onFailure { err ->
+                    ErrorLogger.logError("UpdateChecker", "Semak update GitHub gagal sepenuhnya", err)
+                }
+                .getOrNull()
             ?: return@withContext UpdateCheckResult.Error(
                 "Tidak dapat menghubungi pelayan GitHub. Semak sambungan internet dan cuba lagi."
             )

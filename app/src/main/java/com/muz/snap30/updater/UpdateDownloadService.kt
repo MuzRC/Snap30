@@ -12,6 +12,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.muz.snap30.BuildConfig
+import com.muz.snap30.data.ErrorLogger
 import com.muz.snap30.data.FormatUtils
 import com.muz.snap30.worker.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -28,14 +29,6 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Foreground Service khas untuk memuat turun APK Snap30 di latar belakang walaupun skrin padam.
- * Jaminan ketepatan saiz (100% sama dengan APK di GitHub, tiada saiz berganda):
- * 1) Pengawal serentak (AtomicBoolean) halang dua muat turun serentak
- * 2) Bersihkan semua fail APK/sementara lama sebelum tulis baharu (mod overwrite, bukan append)
- * 3) Paksa header "Accept-Encoding: identity" untuk bacaan Content-Length bait sebenar
- * 4) Semak saiz tepat (bytes) + SHA-256 daripada version.json sebelum terus lancarkan pemasang telefon
- */
 class UpdateDownloadService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -64,7 +57,6 @@ class UpdateDownloadService : Service() {
             return START_NOT_STICKY
         }
 
-        // Halang muat turun bertindih jika pengguna tekan butang lebih sekali
         if (!isRunning.compareAndSet(false, true)) {
             return START_NOT_STICKY
         }
@@ -96,7 +88,7 @@ class UpdateDownloadService : Service() {
                 "Snap30:UpdateDownloadWakeLock"
             ).apply {
                 setReferenceCounted(false)
-                acquire(15 * 60 * 1000L) // Had keselamatan maksimum 15 minit
+                acquire(15 * 60 * 1000L)
             }
 
             try {
@@ -110,6 +102,7 @@ class UpdateDownloadService : Service() {
             } catch (e: Exception) {
                 val msg = e.localizedMessage?.ifBlank { null }
                     ?: "Muat turun terganggu. Sila cuba lagi."
+                ErrorLogger.logError("UpdateDownloadService", "Gagal muat turun APK v$versionName: $msg", e)
                 UpdateProgressBus.update(UpdateDownloadState.Failed(msg))
                 NotificationHelper.showUpdateFailedNotification(applicationContext, msg)
             } finally {
@@ -140,8 +133,6 @@ class UpdateDownloadService : Service() {
         expectedSha256: String
     ) {
         val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
-
-        // 1. Wajib bersihkan semua APK/tmp lama supaya tiada fail berganda atau baki cache
         updatesDir.listFiles()?.forEach { old ->
             runCatching { old.delete() }
         }
@@ -167,7 +158,6 @@ class UpdateDownloadService : Service() {
                 else -> -1L
             }
 
-            // Semak awal jika Content-Length pelayan bercanggah dengan saiz rasmi GitHub
             if (expectedSizeBytes > 0L && contentLength > 0L && contentLength != expectedSizeBytes) {
                 throw IllegalStateException(
                     "Saiz fail pelayan (${FormatUtils.formatFileSize(contentLength)}) tidak sepadan " +
@@ -180,7 +170,6 @@ class UpdateDownloadService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
             conn.inputStream.use { input ->
-                // Mod overwrite (append = false) supaya saiz fail 100% tepat
                 FileOutputStream(tempFile, false).use { output ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
@@ -214,7 +203,6 @@ class UpdateDownloadService : Service() {
                 }
             }
 
-            // 2. Pengesahan Integriti Saiz & SHA-256
             UpdateProgressBus.update(UpdateDownloadState.Verifying(versionName))
 
             val actualSize = tempFile.length()
@@ -245,7 +233,6 @@ class UpdateDownloadService : Service() {
                 tempFile.delete()
             }
 
-            // 3. Sedia dipasang: kemas kini UI, hantar notifikasi pasang, dan terus lancarkan installer
             UpdateProgressBus.update(
                 UpdateDownloadState.ReadyToInstall(
                     versionName = versionName,
@@ -262,9 +249,10 @@ class UpdateDownloadService : Service() {
                 installIntent = installIntent
             )
 
-            // Terus arah pasang ke sistem pemasang telefon
             runCatching {
                 startActivity(installIntent)
+            }.onFailure { err ->
+                ErrorLogger.logWarn("UpdateDownloadService", "Auto-lancar pemasang APK disekat latar belakang; gunakan notifikasi", err)
             }
         } finally {
             conn.disconnect()

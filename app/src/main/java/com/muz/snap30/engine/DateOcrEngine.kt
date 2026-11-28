@@ -6,6 +6,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.muz.snap30.data.ErrorLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -42,7 +43,6 @@ object DateOcrEngine {
         "tarikh", "date", "tkh", "trkh", "hb", "haribulan", "hari bulan", "dated"
     )
 
-    // Peta nama bulan Melayu & Inggeris (penuh + singkatan lazim)
     private val MONTH_MAP = mapOf(
         "jan" to 1, "januari" to 1, "january" to 1,
         "feb" to 2, "februari" to 2, "february" to 2,
@@ -58,31 +58,22 @@ object DateOcrEngine {
         "dis" to 12, "disember" to 12, "dec" to 12, "december" to 12
     )
 
-    // Corak 1: dd/MM/yyyy, dd-MM-yy, dd.MM.yyyy (elak ':' supaya tidak keliru dengan jam 08:11:26)
     private val NUMERIC_DMY_REGEX = Regex(
         """(?<![A-Za-z0-9])([0-9OolI|!ZzSBGgq]{1,2})\s*[/\\\-.,]\s*([0-9OolI|!ZzSBGgq]{1,2})\s*[/\\\-.,]\s*([0-9OolI|!ZzSBGgq]{2,4})(?![A-Za-z0-9])"""
     )
 
-    // Corak 2: ISO yyyy-MM-dd atau yyyy/MM/dd
     private val NUMERIC_ISO_REGEX = Regex(
         """(?<![A-Za-z0-9])(2[0O][2-3Z][0-9OolI|!ZzSBGgq])\s*[/\-.]\s*([0-9OolI|!ZzSBGgq]{1,2})\s*[/\-.]\s*([0-9OolI|!ZzSBGgq]{1,2})(?![A-Za-z0-9])"""
     )
 
-    // Corak 3: 28 Nov 2026 / 28 Ogos 26 / 28-Nov-2026
     private val NAMED_MONTH_REGEX = Regex(
         """(?i)(?<![A-Za-z0-9])([0-9OolI|!ZzSBGgq]{1,2})[\s/\-.,]+([A-Za-z]{3,9})[\s/\-.,]+([0-9OolI|!ZzSBGgq]{2,4})(?![A-Za-z0-9])"""
     )
 
-    // Corak 4: Terpisah ruang tanpa garis miring (contoh: "28 11 2026" atau "28 11 26")
     private val SPACED_DMY_REGEX = Regex(
         """(?<![A-Za-z0-9])([0-9OolI|!ZzSB]{1,2})\s+([0-9OolI|!Zz]{1,2})\s+(2[0O][2-3][0-9]|[2-3][0-9])(?![A-Za-z0-9])"""
     )
 
-    /**
-     * Jalankan OCR 2-laluan pintar:
-     * - Laluan 1: salinan kontras tinggi (terbaik untuk pen dakwat atas borang bergaris)
-     * - Laluan 2: jika tiada tarikh ditemui atau tiada padanan hari ini, cuba gambar asal
-     */
     suspend fun detectDate(
         sourceBitmap: Bitmap,
         today: LocalDate = LocalDate.now()
@@ -110,11 +101,12 @@ object DateOcrEngine {
             )
             var fullText = pass1Text.text
 
-            // Laluan kedua: jika belum jumpa tarikh atau tiada padanan hari ini, cuba imej asal
             val hasTodayAlready = candidates.any { it.date == today }
             if (candidates.isEmpty() || !hasTodayAlready) {
                 val pass2Text = runCatching {
                     recognizer.process(InputImage.fromBitmap(sourceBitmap, 0)).await()
+                }.onFailure { err ->
+                    ErrorLogger.logWarn("DateOcrEngine", "OCR laluan kedua gagal", err)
                 }.getOrNull()
 
                 if (pass2Text != null) {
@@ -145,7 +137,8 @@ object DateOcrEngine {
                 fullRecognizedText = fullText,
                 isNearKeyword = best?.nearKeyword ?: false
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            ErrorLogger.logError("DateOcrEngine", "Gagal jalankan OCR tarikh tulisan tangan", e)
             DateOcrResult(
                 detectedDate = null,
                 rawMatchedText = null,
@@ -217,14 +210,10 @@ object DateOcrEngine {
 
     private fun chooseBestCandidate(candidates: List<Candidate>, today: LocalDate): Candidate? {
         if (candidates.isEmpty()) return null
-
-        // Syarat utama: jika ada banyak tarikh pada borang dan salah satunya ialah HARI INI,
-        // utamakan tarikh hari ini dengan skor tertinggi.
         val todayMatches = candidates.filter { it.date == today }
         if (todayMatches.isNotEmpty()) {
             return todayMatches.maxByOrNull { it.score }
         }
-
         return candidates.maxByOrNull { it.score }
     }
 
@@ -243,7 +232,7 @@ object DateOcrEngine {
         val dayDiff = abs(ChronoUnit.DAYS.between(today, date))
         score += when {
             dayDiff == 0L -> 120
-            dayDiff == 1L -> 70 // Semalam atau Esok (gambar awal)
+            dayDiff == 1L -> 70
             dayDiff <= 7L -> 45
             dayDiff <= 35L -> 20
             dayDiff <= 366L -> 5
@@ -255,7 +244,6 @@ object DateOcrEngine {
     internal fun parseDatesFromText(text: String, allowSpaced: Boolean = true): List<Pair<LocalDate, String>> {
         val found = mutableListOf<Pair<LocalDate, String>>()
 
-        // 1. Format ISO: yyyy-MM-dd
         NUMERIC_ISO_REGEX.findAll(text).forEach { m ->
             val y = repairDigits(m.groupValues[1])?.toIntOrNull()
             val mo = repairDigits(m.groupValues[2])?.toIntOrNull()
@@ -263,7 +251,6 @@ object DateOcrEngine {
             buildValidDate(y, mo, d)?.let { found.add(it to m.value.trim()) }
         }
 
-        // 2. Format nama bulan: 28 Nov 2026 / 28 Ogos 26
         NAMED_MONTH_REGEX.findAll(text).forEach { m ->
             val d = repairDigits(m.groupValues[1])?.toIntOrNull()
             val monthKey = m.groupValues[2].lowercase(Locale.ENGLISH).trimEnd('.')
@@ -272,7 +259,6 @@ object DateOcrEngine {
             buildValidDate(y, mo, d)?.let { found.add(it to m.value.trim()) }
         }
 
-        // 3. Format nombor Malaysia: dd/MM/yyyy atau dd-MM-yy
         NUMERIC_DMY_REGEX.findAll(text).forEach { m ->
             val part1 = repairDigits(m.groupValues[1])?.toIntOrNull()
             val part2 = repairDigits(m.groupValues[2])?.toIntOrNull()
@@ -280,7 +266,6 @@ object DateOcrEngine {
             val y = normalizeYear(rawYear)
 
             val date = buildValidDate(y, part2, part1)
-                // Sandaran jika borang ditulis dalam format MM/dd/yyyy (hanya jika part1 <= 12 dan part2 > 12)
                 ?: if (part1 != null && part2 != null && part1 in 1..12 && part2 in 13..31) {
                     buildValidDate(y, part1, part2)
                 } else {
@@ -290,7 +275,6 @@ object DateOcrEngine {
             date?.let { found.add(it to m.value.trim()) }
         }
 
-        // 4. Format ruang kosong (contoh: "28 11 2026")
         if (allowSpaced && found.isEmpty()) {
             SPACED_DMY_REGEX.findAll(text).forEach { m ->
                 val d = repairDigits(m.groupValues[1])?.toIntOrNull()
@@ -338,10 +322,6 @@ object DateOcrEngine {
         return runCatching { LocalDate.of(year, month, day) }.getOrNull()
     }
 
-    /**
-     * Potong kawasan tarikh dari gambar asal dengan sedikit padding supaya
-     * pengguna dapat jeling tulisan tangan sebenar pada kad pengesahan.
-     */
     private fun cropDateRegion(source: Bitmap, rect: Rect): Bitmap? {
         val padX = ((rect.width() * 0.28f).toInt()).coerceAtLeast(36)
         val padY = ((rect.height() * 0.55f).toInt()).coerceAtLeast(28)
