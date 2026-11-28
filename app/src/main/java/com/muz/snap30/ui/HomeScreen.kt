@@ -32,10 +32,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -102,6 +105,7 @@ fun HomeScreen(
     activeTab: HomeTab,
     onSelectTab: (HomeTab) -> Unit,
     records: List<ScanRecord>,
+    archiveRecords: List<ScanRecord>,
     advanceRecords: List<ScanRecord>,
     summary: StorageSummary,
     settings: AppSettings,
@@ -119,8 +123,10 @@ fun HomeScreen(
     onClearSelection: () -> Unit,
     onShareSelectedImages: () -> Unit,
     onShareSelectedPdf: () -> Unit,
-    onOpenExpiredClick: () -> Unit,
+    onDeleteSelectedRecords: () -> Unit,
+    onOpenArchiveClick: () -> Unit,
     onInstallReadyApk: (String) -> Unit,
+    archiveTabContent: @Composable () -> Unit,
     settingsTabContent: @Composable () -> Unit
 ) {
     val today = remember { LocalDate.now() }
@@ -128,10 +134,10 @@ fun HomeScreen(
     val last30Dates = remember(today, settings.retentionDays) {
         (0 until settings.retentionDays).map { today.minusDays(it.toLong()) }
     }
-    val pinnedOlder = remember(records, today, settings.retentionDays) {
-        records.filter { it.isPinned && it.ageDaysFrom(today) >= settings.retentionDays.toLong() }
-    }
-    val isSelectionMode = selectedDates.isNotEmpty() && activeTab == HomeTab.RECORDS
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+
+    val isSelectionMode = selectedDates.isNotEmpty() &&
+        (activeTab == HomeTab.RECORDS || activeTab == HomeTab.ARCHIVE)
     val hasSettingsAttention = (settings.reminderEnabled && !permissionHealth.isReminderHealthy) ||
         !settings.hasGeminiApiKey ||
         errorLogCount > 0
@@ -144,11 +150,14 @@ fun HomeScreen(
                     selectedCount = selectedDates.size,
                     onClear = onClearSelection,
                     onShareImages = onShareSelectedImages,
-                    onSharePdf = onShareSelectedPdf
+                    onSharePdf = onShareSelectedPdf,
+                    onDeleteSelected = { showBulkDeleteConfirm = true }
                 )
             } else {
                 HomeTopBar(
                     activeTab = activeTab,
+                    archiveCount = archiveRecords.size,
+                    archiveTotalBytes = archiveRecords.sumOf { it.fileSizeBytes },
                     summary = summary,
                     settings = settings,
                     permissionHealth = permissionHealth
@@ -227,14 +236,14 @@ fun HomeScreen(
                     }
                 }
 
-                // Bar Navigasi Tab Bawah (Rekod | Tetapan)
+                // Bar Navigasi 3-Tab Bawah (Rekod | Arkib | Tetapan)
                 if (!isSelectionMode) {
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                     )
                     SnapBottomTabBar(
                         activeTab = activeTab,
-                        hasRecordsBadge = summary.expiredUnpinnedCount > 0,
+                        archiveExpiredCount = summary.expiredUnpinnedCount,
                         hasSettingsBadge = hasSettingsAttention,
                         onSelectTab = onSelectTab
                     )
@@ -256,7 +265,6 @@ fun HomeScreen(
                         today = today,
                         recordByIso = recordByIso,
                         advanceRecords = advanceRecords,
-                        pinnedOlder = pinnedOlder,
                         summary = summary,
                         settings = settings,
                         selectedDates = selectedDates,
@@ -265,8 +273,12 @@ fun HomeScreen(
                         onScanClick = onScanClick,
                         onRecordTap = onRecordTap,
                         onRecordLongPress = onRecordLongPress,
-                        onOpenExpiredClick = onOpenExpiredClick
+                        onOpenArchiveClick = onOpenArchiveClick
                     )
+                }
+
+                HomeTab.ARCHIVE -> {
+                    archiveTabContent()
                 }
 
                 HomeTab.SETTINGS -> {
@@ -274,6 +286,38 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showBulkDeleteConfirm && selectedDates.isNotEmpty()) {
+        val selectedPinnedCount = records.count { it.localDate in selectedDates && it.isPinned }
+        val warningExtra = if (selectedPinnedCount > 0) {
+            "\n\nPerhatian: $selectedPinnedCount daripada gambar dipilih sedang di-Pin dan akan turut dipadam."
+        } else ""
+
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteConfirm = false },
+            title = { Text("Padam ${selectedDates.size} Gambar Terpilih?") },
+            text = {
+                Text(
+                    "Semua ${selectedDates.size} gambar yang anda pilih akan dipadam secara kekal daripada Snap30.$warningExtra"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBulkDeleteConfirm = false
+                        onDeleteSelectedRecords()
+                    }
+                ) {
+                    Text("Ya, Padam", color = SnapColors.RedWarning, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkDeleteConfirm = false }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 }
 
@@ -283,7 +327,6 @@ private fun RecordsGridBody(
     today: LocalDate,
     recordByIso: Map<String, ScanRecord>,
     advanceRecords: List<ScanRecord>,
-    pinnedOlder: List<ScanRecord>,
     summary: StorageSummary,
     settings: AppSettings,
     selectedDates: Set<LocalDate>,
@@ -292,7 +335,7 @@ private fun RecordsGridBody(
     onScanClick: (LocalDate?) -> Unit,
     onRecordTap: (ScanRecord) -> Unit,
     onRecordLongPress: (LocalDate) -> Unit,
-    onOpenExpiredClick: () -> Unit
+    onOpenArchiveClick: () -> Unit
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(5),
@@ -306,7 +349,7 @@ private fun RecordsGridBody(
         if (summary.expiredUnpinnedCount > 0) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Card(
-                    onClick = onOpenExpiredClick,
+                    onClick = onOpenArchiveClick,
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = SnapColors.YellowNotice.copy(alpha = 0.16f)
@@ -334,13 +377,13 @@ private fun RecordsGridBody(
                                 color = SnapColors.YellowNotice
                             )
                             Text(
-                                text = "Tiada auto-padam. Tekan untuk semak & sahkan padam.",
+                                text = "Tiada auto-padam. Tekan untuk lihat & urus di tab Arkib.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Text(
-                            text = "Semak",
+                            text = "Arkib",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = SnapColors.YellowNotice
@@ -425,70 +468,47 @@ private fun RecordsGridBody(
                 }
             )
         }
-
-        if (pinnedOlder.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(
-                    modifier = Modifier.padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Dikunci / Pin (> ${settings.retentionDays} Hari)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(pinnedOlder, key = { it.dateIso }) { rec ->
-                            AdvanceRecordChip(
-                                record = rec,
-                                file = repository.getFileForRecord(rec),
-                                isSelected = rec.localDate in selectedDates,
-                                badgeText = "PIN",
-                                badgeColor = MaterialTheme.colorScheme.primary,
-                                onTap = {
-                                    if (isSelectionMode) onRecordLongPress(rec.localDate)
-                                    else onRecordTap(rec)
-                                },
-                                onLongPress = { onRecordLongPress(rec.localDate) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
 @Composable
 private fun SnapBottomTabBar(
     activeTab: HomeTab,
-    hasRecordsBadge: Boolean,
+    archiveExpiredCount: Int,
     hasSettingsBadge: Boolean,
     onSelectTab: (HomeTab) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SnapBottomTabItem(
             label = "Rekod",
             icon = Icons.Rounded.CalendarMonth,
             selected = activeTab == HomeTab.RECORDS,
-            showDot = hasRecordsBadge,
-            dotColor = SnapColors.YellowNotice,
+            badgeCount = 0,
+            showDot = false,
             onClick = { onSelectTab(HomeTab.RECORDS) },
+            modifier = Modifier.weight(1f)
+        )
+        SnapBottomTabItem(
+            label = "Arkib",
+            icon = Icons.Rounded.Archive,
+            selected = activeTab == HomeTab.ARCHIVE,
+            badgeCount = archiveExpiredCount,
+            showDot = false,
+            onClick = { onSelectTab(HomeTab.ARCHIVE) },
             modifier = Modifier.weight(1f)
         )
         SnapBottomTabItem(
             label = "Tetapan",
             icon = Icons.Rounded.Settings,
             selected = activeTab == HomeTab.SETTINGS,
+            badgeCount = 0,
             showDot = hasSettingsBadge,
-            dotColor = SnapColors.YellowNotice,
             onClick = { onSelectTab(HomeTab.SETTINGS) },
             modifier = Modifier.weight(1f)
         )
@@ -500,8 +520,8 @@ private fun SnapBottomTabItem(
     label: String,
     icon: ImageVector,
     selected: Boolean,
+    badgeCount: Int,
     showDot: Boolean,
-    dotColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -523,36 +543,52 @@ private fun SnapBottomTabItem(
         shape = RoundedCornerShape(14.dp),
         color = containerColor
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 9.dp, horizontal = 12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(vertical = 6.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Box {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
                     tint = contentColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(21.dp)
                 )
-                if (showDot) {
+                if (badgeCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = SnapColors.YellowNotice,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    ) {
+                        Text(
+                            text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                } else if (showDot) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(dotColor)
+                            .background(SnapColors.YellowNotice)
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = contentColor
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -561,6 +597,8 @@ private fun SnapBottomTabItem(
 @Composable
 private fun HomeTopBar(
     activeTab: HomeTab,
+    archiveCount: Int,
+    archiveTotalBytes: Long,
     summary: StorageSummary,
     settings: AppSettings,
     permissionHealth: PermissionHealthStatus
@@ -582,56 +620,86 @@ private fun HomeTopBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (activeTab == HomeTab.SETTINGS) "Tetapan" else "Snap30",
+                        text = when (activeTab) {
+                            HomeTab.RECORDS -> "Snap30"
+                            HomeTab.ARCHIVE -> "Arkib"
+                            HomeTab.SETTINGS -> "Tetapan"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
-                    if (activeTab == HomeTab.RECORDS && settings.reminderEnabled) {
-                        val healthy = permissionHealth.isReminderHealthy
-                        Surface(
-                            shape = RoundedCornerShape(99.dp),
-                            color = if (healthy) SnapColors.GreenOk.copy(alpha = 0.16f)
-                            else SnapColors.YellowNotice.copy(alpha = 0.18f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+
+                    when (activeTab) {
+                        HomeTab.RECORDS -> {
+                            if (settings.reminderEnabled) {
+                                val healthy = permissionHealth.isReminderHealthy
+                                Surface(
+                                    shape = RoundedCornerShape(99.dp),
+                                    color = if (healthy) SnapColors.GreenOk.copy(alpha = 0.16f)
+                                    else SnapColors.YellowNotice.copy(alpha = 0.18f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = if (healthy) SnapColors.GreenOk else SnapColors.YellowNotice,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = if (healthy) "06–08 ✓" else "06–08 !",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (healthy) SnapColors.GreenOk else SnapColors.YellowNotice
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HomeTab.ARCHIVE -> {
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.NotificationsActive,
-                                    contentDescription = null,
-                                    tint = if (healthy) SnapColors.GreenOk else SnapColors.YellowNotice,
-                                    modifier = Modifier.size(12.dp)
-                                )
                                 Text(
-                                    text = if (healthy) "06–08 ✓" else "06–08 !",
+                                    text = ">${settings.retentionDays} Hari",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (healthy) SnapColors.GreenOk else SnapColors.YellowNotice
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                         }
-                    } else if (activeTab == HomeTab.SETTINGS) {
-                        Surface(
-                            shape = RoundedCornerShape(99.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = "v${BuildConfig.VERSION_NAME}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
+
+                        HomeTab.SETTINGS -> {
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
+
                 Text(
-                    text = if (activeTab == HomeTab.SETTINGS) {
-                        "Arkib private • ${summary.totalCount} fail (${FormatUtils.formatFileSize(summary.totalBytes)})"
-                    } else {
-                        "${summary.active30DaysCount}/${settings.retentionDays} Hari • ${FormatUtils.formatFileSize(summary.totalBytes)}"
+                    text = when (activeTab) {
+                        HomeTab.RECORDS ->
+                            "${summary.active30DaysCount}/${settings.retentionDays} Hari • ${FormatUtils.formatFileSize(summary.totalBytes)}"
+                        HomeTab.ARCHIVE ->
+                            "$archiveCount rekod lama • ${FormatUtils.formatFileSize(archiveTotalBytes)}"
+                        HomeTab.SETTINGS ->
+                            "Arkib private • ${summary.totalCount} fail (${FormatUtils.formatFileSize(summary.totalBytes)})"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -646,7 +714,8 @@ private fun SelectionTopBar(
     selectedCount: Int,
     onClear: () -> Unit,
     onShareImages: () -> Unit,
-    onSharePdf: () -> Unit
+    onSharePdf: () -> Unit,
+    onDeleteSelected: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -656,7 +725,7 @@ private fun SelectionTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClear) {
@@ -670,13 +739,20 @@ private fun SelectionTopBar(
             )
             TextButton(onClick = onShareImages) {
                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Gambar")
+                Spacer(modifier = Modifier.width(3.dp))
+                Text("Gambar", style = MaterialTheme.typography.labelMedium)
             }
             TextButton(onClick = onSharePdf) {
                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("PDF")
+                Spacer(modifier = Modifier.width(3.dp))
+                Text("PDF", style = MaterialTheme.typography.labelMedium)
+            }
+            IconButton(onClick = onDeleteSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = "Padam Terpilih",
+                    tint = SnapColors.RedWarning
+                )
             }
         }
     }

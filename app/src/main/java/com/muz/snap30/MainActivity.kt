@@ -30,6 +30,7 @@ import androidx.lifecycle.lifecycleScope
 import com.muz.snap30.data.AppErrorLogger
 import com.muz.snap30.data.ScanRecord
 import com.muz.snap30.engine.ScanLauncherHelper
+import com.muz.snap30.ui.ArchiveTabContent
 import com.muz.snap30.ui.BiometricLockScreen
 import com.muz.snap30.ui.ErrorLogDialog
 import com.muz.snap30.ui.ExpiredCleanupSheet
@@ -106,6 +107,7 @@ class MainActivity : AppCompatActivity() {
             val activeTab by viewModel.activeTab.collectAsState()
             val settings by viewModel.settings.collectAsState()
             val records by viewModel.records.collectAsState()
+            val archiveRecords by viewModel.archiveRecords.collectAsState()
             val advanceRecords by viewModel.advanceRecords.collectAsState()
             val expiredRecords by viewModel.expiredRecords.collectAsState()
             val summary by viewModel.summary.collectAsState()
@@ -196,8 +198,8 @@ class MainActivity : AppCompatActivity() {
                                 viewModel.clearDateSelection()
                             }
 
-                            // Tekan butang Kembali di Tab Tetapan -> balik ke Tab Rekod
-                            BackHandler(enabled = activeTab == HomeTab.SETTINGS && selectedDates.isEmpty()) {
+                            // Tekan butang Kembali di Tab Arkib atau Tetapan -> balik ke Tab Rekod
+                            BackHandler(enabled = activeTab != HomeTab.RECORDS && selectedDates.isEmpty()) {
                                 viewModel.selectTab(HomeTab.RECORDS)
                             }
 
@@ -205,6 +207,7 @@ class MainActivity : AppCompatActivity() {
                                 activeTab = activeTab,
                                 onSelectTab = { tab -> viewModel.selectTab(tab) },
                                 records = records,
+                                archiveRecords = archiveRecords,
                                 advanceRecords = advanceRecords,
                                 summary = summary,
                                 settings = settings,
@@ -229,8 +232,23 @@ class MainActivity : AppCompatActivity() {
                                         shareSingleFile(pdfFile, "application/pdf", "Kongsi PDF Gabungan Snap30")
                                     }
                                 },
-                                onOpenExpiredClick = { viewModel.openExpiredSheet(true) },
+                                onDeleteSelectedRecords = {
+                                    viewModel.deleteSelectedRecordsConfirmed(selectedDates)
+                                },
+                                onOpenArchiveClick = { viewModel.selectTab(HomeTab.ARCHIVE) },
                                 onInstallReadyApk = { path -> launchApkInstaller(File(path)) },
+                                archiveTabContent = {
+                                    ArchiveTabContent(
+                                        archiveRecords = archiveRecords,
+                                        retentionDays = settings.retentionDays,
+                                        selectedDates = selectedDates,
+                                        repository = viewModel.repository,
+                                        onRecordTap = { rec -> viewModel.openRecordViewer(rec) },
+                                        onRecordLongPress = { date -> viewModel.toggleDateSelection(date) },
+                                        onBackupArchiveZip = { dates -> startZipExport(dates, "Snap30_ArkibLama") },
+                                        onOpenCleanupSheet = { viewModel.openExpiredSheet(true) }
+                                    )
+                                },
                                 settingsTabContent = {
                                     SettingsTabContent(
                                         settings = settings,
@@ -258,7 +276,7 @@ class MainActivity : AppCompatActivity() {
                                         onRequestBatteryOpt = { requestIgnoreBatteryOptimizations() },
                                         onRequestInstallPerm = { openInstallUnknownAppsSettings() },
                                         onExportAllZip = { startZipExport(emptyList(), "Snap30_Arkib") },
-                                        onOpenExpired = { viewModel.openExpiredSheet(true) },
+                                        onOpenArchiveTab = { viewModel.selectTab(HomeTab.ARCHIVE) },
                                         onOpenErrorLog = { viewModel.openErrorLogDialog(true) },
                                         onCheckUpdate = { viewModel.checkForUpdateManual() },
                                         onStartUpdateDownload = { info -> viewModel.startUpdateDownload(info) },
@@ -267,29 +285,6 @@ class MainActivity : AppCompatActivity() {
                                     )
                                 }
                             )
-
-                            viewingRecord?.let { rec ->
-                                RecordViewerDialog(
-                                    record = rec,
-                                    file = viewModel.repository.getFileForRecord(rec),
-                                    onTogglePin = { viewModel.togglePin(rec.localDate) },
-                                    onUpdateNote = { note -> viewModel.updateRecordNote(rec.localDate, note) },
-                                    onShare = {
-                                        shareSingleFile(
-                                            file = viewModel.repository.getFileForRecord(rec),
-                                            mimeType = "image/jpeg",
-                                            chooserTitle = "Kongsi Dokumen ${rec.formattedDisplayDate()}"
-                                        )
-                                    },
-                                    onRescanReplace = {
-                                        val dateToReplace = rec.localDate
-                                        viewModel.openRecordViewer(null)
-                                        launchDocumentScanner(dateToReplace)
-                                    },
-                                    onDelete = { viewModel.deleteSingleRecord(rec.localDate) },
-                                    onDismiss = { viewModel.openRecordViewer(null) }
-                                )
-                            }
                         }
 
                         if (showExpiredSheet) {
@@ -297,10 +292,36 @@ class MainActivity : AppCompatActivity() {
                                 expiredRecords = expiredRecords,
                                 retentionDays = settings.retentionDays,
                                 repository = viewModel.repository,
+                                onPreviewRecord = { rec -> viewModel.openRecordViewer(rec) },
                                 onTogglePin = { viewModel.togglePin(it) },
                                 onExportExpiredZip = { dates -> startZipExport(dates, "Snap30_Lama") },
                                 onConfirmDeleteAll = { dates -> viewModel.deleteExpiredRecordsConfirmed(dates) },
                                 onDismiss = { viewModel.openExpiredSheet(false) }
+                            )
+                        }
+
+                        // Letak RecordViewerDialog selepas ExpiredCleanupSheet supaya sentiasa muncul di atas
+                        viewingRecord?.let { rec ->
+                            RecordViewerDialog(
+                                record = rec,
+                                file = viewModel.repository.getFileForRecord(rec),
+                                onTogglePin = { viewModel.togglePin(rec.localDate) },
+                                onUpdateNote = { note -> viewModel.updateRecordNote(rec.localDate, note) },
+                                onShare = {
+                                    shareSingleFile(
+                                        file = viewModel.repository.getFileForRecord(rec),
+                                        mimeType = "image/jpeg",
+                                        chooserTitle = "Kongsi Dokumen ${rec.formattedDisplayDate()}"
+                                    )
+                                },
+                                onRescanReplace = {
+                                    val dateToReplace = rec.localDate
+                                    viewModel.openRecordViewer(null)
+                                    viewModel.openExpiredSheet(false)
+                                    launchDocumentScanner(dateToReplace)
+                                },
+                                onDelete = { viewModel.deleteSingleRecord(rec.localDate) },
+                                onDismiss = { viewModel.openRecordViewer(null) }
                             )
                         }
 
@@ -345,7 +366,7 @@ class MainActivity : AppCompatActivity() {
             pendingQuickScanOnStart = true
         }
         if (intent.getBooleanExtra(NotificationHelper.EXTRA_OPEN_EXPIRED, false)) {
-            viewModel.openExpiredSheet(true)
+            viewModel.selectTab(HomeTab.ARCHIVE)
         }
     }
 

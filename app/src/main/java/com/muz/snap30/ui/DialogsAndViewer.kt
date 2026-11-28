@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -345,6 +346,7 @@ fun ExpiredCleanupSheet(
     expiredRecords: List<ScanRecord>,
     retentionDays: Int,
     repository: ScanRepository,
+    onPreviewRecord: (ScanRecord) -> Unit,
     onTogglePin: (LocalDate) -> Unit,
     onExportExpiredZip: (List<LocalDate>) -> Unit,
     onConfirmDeleteAll: (List<LocalDate>) -> Unit,
@@ -362,15 +364,15 @@ fun ExpiredCleanupSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Rekod Melebihi $retentionDays Hari",
+                text = "Urus Padam Rekod >$retentionDays Hari",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 text = if (expiredRecords.isEmpty()) {
-                    "Tiada gambar yang melebihi $retentionDays hari buat masa ini."
+                    "Tiada gambar belum di-Pin yang melebihi $retentionDays hari buat masa ini."
                 } else {
-                    "${expiredRecords.size} gambar (${FormatUtils.formatFileSize(totalBytes)}) sedia disemak. Tekan ikon Pin untuk kekalkan mana-mana tarikh penting."
+                    "${expiredRecords.size} gambar (${FormatUtils.formatFileSize(totalBytes)}) sedia disemak. Tekan mana-mana gambar untuk buka penuh, atau tekan Pin untuk kekalkan."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -387,6 +389,7 @@ fun ExpiredCleanupSheet(
                         ExpiredItemRow(
                             record = rec,
                             file = repository.getFileForRecord(rec),
+                            onPreviewClick = { onPreviewRecord(rec) },
                             onPinClick = { onTogglePin(rec.localDate) }
                         )
                     }
@@ -412,7 +415,7 @@ fun ExpiredCleanupSheet(
                 ) {
                     Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Padam (${expiredRecords.size} Fail)", fontWeight = FontWeight.Bold)
+                    Text("Padam Semua (${expiredRecords.size} Fail)", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -451,6 +454,7 @@ fun ExpiredCleanupSheet(
 private fun ExpiredItemRow(
     record: ScanRecord,
     file: File,
+    onPreviewClick: () -> Unit,
     onPinClick: () -> Unit
 ) {
     var thumb by remember(file.absolutePath) { mutableStateOf<Bitmap?>(null) }
@@ -460,7 +464,10 @@ private fun ExpiredItemRow(
 
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onPreviewClick)
     ) {
         Row(
             modifier = Modifier
@@ -470,7 +477,7 @@ private fun ExpiredItemRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(44.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
@@ -491,7 +498,7 @@ private fun ExpiredItemRow(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Umur ${record.ageDaysFrom()} hari • ${FormatUtils.formatFileSize(record.fileSizeBytes)}",
+                    text = "Umur ${record.ageDaysFrom()} hari • ${FormatUtils.formatFileSize(record.fileSizeBytes)} • Tekan untuk lihat",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -505,9 +512,6 @@ private fun ExpiredItemRow(
     }
 }
 
-/**
- * Skrin penuh Tetapan yang dipaparkan terus dalam Tab Tetapan (berkad & tersusun kemas).
- */
 @Composable
 fun SettingsTabContent(
     settings: AppSettings,
@@ -529,7 +533,7 @@ fun SettingsTabContent(
     onRequestBatteryOpt: () -> Unit,
     onRequestInstallPerm: () -> Unit,
     onExportAllZip: () -> Unit,
-    onOpenExpired: () -> Unit,
+    onOpenArchiveTab: () -> Unit,
     onOpenErrorLog: () -> Unit,
     onCheckUpdate: () -> Unit,
     onStartUpdateDownload: (RemoteUpdateInfo) -> Unit,
@@ -770,11 +774,11 @@ fun SettingsTabContent(
                     Text("Export ZIP")
                 }
                 OutlinedButton(
-                    onClick = onOpenExpired,
+                    onClick = onOpenArchiveTab,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Semak >${settings.retentionDays} Hari (${summary.expiredUnpinnedCount})")
+                    Text("Buka Tab Arkib (${summary.expiredUnpinnedCount})")
                 }
             }
         }
@@ -1001,10 +1005,6 @@ private fun SettingsSectionCard(
     }
 }
 
-/**
- * Helaian pantas untuk mengisi API Key apabila pengguna menekan "Aktifkan AI"
- * dari dalam skrin Pratonton tanpa membatalkan gambar yang sedang disemak.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickAiKeySheet(

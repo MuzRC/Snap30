@@ -50,6 +50,7 @@ import java.util.Locale
 
 enum class HomeTab {
     RECORDS,
+    ARCHIVE,
     SETTINGS
 }
 
@@ -101,6 +102,17 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = repository.getSummary()
     )
 
+    // Semua rekod >30 hari (termasuk yang di-Pin & belum di-Pin) untuk Tab Arkib
+    val archiveRecords: StateFlow<List<ScanRecord>> = combine(records, settings) { list, cfg ->
+        val today = LocalDate.now()
+        list.filter { it.ageDaysFrom(today) >= cfg.retentionDays.toLong() }
+            .sortedByDescending { it.dateIso }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
     val expiredRecords: StateFlow<List<ScanRecord>> = combine(records, settings) { _, cfg ->
         repository.getExpiredUnpinnedRecords(LocalDate.now(), cfg.retentionDays)
     }.stateIn(
@@ -138,7 +150,6 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
     private val _showExpiredSheet = MutableStateFlow(false)
     val showExpiredSheet: StateFlow<Boolean> = _showExpiredSheet.asStateFlow()
 
-    // Digunakan hanya jika pengguna tekan "Aktifkan AI" dari dalam skrin Pratonton
     private val _showSettingsOverlay = MutableStateFlow(false)
     val showSettingsOverlay: StateFlow<Boolean> = _showSettingsOverlay.asStateFlow()
 
@@ -160,8 +171,10 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
     private var preferredTargetDate: LocalDate? = null
 
     fun selectTab(tab: HomeTab) {
-        if (tab == HomeTab.SETTINGS) {
+        if (_activeTab.value != tab) {
             clearDateSelection()
+        }
+        if (tab == HomeTab.SETTINGS) {
             refreshPermissionHealth()
             refreshErrorLog()
         }
@@ -515,10 +528,16 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
 
                 ReminderScheduler.onScanSaved(appContext, targetDate)
                 _pendingPreview.value = null
-                _activeTab.value = HomeTab.RECORDS
+
+                val today = LocalDate.now()
+                val ageDays = savedRecord.ageDaysFrom(today)
+                _activeTab.value = if (ageDays >= settings.value.retentionDays.toLong()) {
+                    HomeTab.ARCHIVE
+                } else {
+                    HomeTab.RECORDS
+                }
 
                 val sizeText = FormatUtils.formatFileSize(savedRecord.fileSizeBytes)
-                val today = LocalDate.now()
                 val extra = if (targetDate.isAfter(today)) " (Gambar Awal)" else ""
                 showMessage("Disimpan: ${savedRecord.formattedDisplayDate()}$extra • $sizeText")
             } catch (e: Exception) {
@@ -537,6 +556,13 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
     fun togglePin(date: LocalDate) {
         viewModelScope.launch(Dispatchers.IO) {
             val isPinned = repository.togglePin(date)
+            val remainingExpired = repository.getExpiredUnpinnedRecords(
+                LocalDate.now(),
+                settings.value.retentionDays
+            )
+            if (remainingExpired.isEmpty()) {
+                NotificationHelper.cancelRetentionReminder(appContext)
+            }
             withContext(Dispatchers.Main) {
                 _viewingRecord.value = _viewingRecord.value?.let { current ->
                     if (current.localDate == date) current.copy(isPinned = isPinned) else current
@@ -562,6 +588,13 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteSingleRecord(date: LocalDate) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.deleteDates(listOf(date))
+            val remainingExpired = repository.getExpiredUnpinnedRecords(
+                LocalDate.now(),
+                settings.value.retentionDays
+            )
+            if (remainingExpired.isEmpty()) {
+                NotificationHelper.cancelRetentionReminder(appContext)
+            }
             withContext(Dispatchers.Main) {
                 if (_viewingRecord.value?.localDate == date) {
                     _viewingRecord.value = null
@@ -570,6 +603,31 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                     ReminderScheduler.scheduleAll(appContext)
                 }
                 showMessage("Gambar dipadam daripada storan app.")
+            }
+        }
+    }
+
+    fun deleteSelectedRecordsConfirmed(dates: Set<LocalDate>) {
+        if (dates.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val deleted = repository.deleteDates(dates.toList())
+            val today = LocalDate.now()
+            val remainingExpired = repository.getExpiredUnpinnedRecords(
+                today,
+                settings.value.retentionDays
+            )
+            if (remainingExpired.isEmpty()) {
+                NotificationHelper.cancelRetentionReminder(appContext)
+            }
+            if (today in dates || today.plusDays(1) in dates) {
+                ReminderScheduler.scheduleAll(appContext)
+            }
+            withContext(Dispatchers.Main) {
+                if (_viewingRecord.value?.localDate in dates) {
+                    _viewingRecord.value = null
+                }
+                clearDateSelection()
+                showMessage("$deleted gambar terpilih telah dipadam.")
             }
         }
     }
