@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Bucu bingkai scan -->
+    <path
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M29,39 L29,29 L39,29" />
+    <path
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M69,29 L79,29 L79,39" />
+    <path
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M29,69 L29,79 L39,79" />
+    <path
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M69,79 L79,79 L79,69" />
+
+    <!-- Kertas dokumen di tengah -->
+    <path
+        android:fillColor="#F0FDFA"
+        android:pathData="M38,34 L61,34 L70,43 L70,74 C70,75.6 68.6,77 67,77 L41,77 C39.4,77 38,75.6 38,74 Z" />
+    <path
+        android:fillColor="#99F6E4"
+        android:pathData="M61,34 L61,43 L70,43 Z" />
+
+    <!-- Garisan tulisan dokumen -->
+    <path
+        android:strokeColor="#0F766E"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M44,46 L56,46 M44,53 L63,53 M44,60 L60,60" />
+
+    <!-- Garisan laser imbas -->
+    <path
+        android:strokeColor="#14B8A6"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M31,55 L77,55" />
+
+    <!-- Lencana tanda sah hijau -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M68,69 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M64,69.2 L67,72.2 L72.5,66.2" />
+</vector>

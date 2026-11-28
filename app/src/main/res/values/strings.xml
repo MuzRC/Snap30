@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Snap30</string>
+    <string name="shortcut_scan_short">Terus Scan</string>
+    <string name="shortcut_scan_long">Scan Borang Hari Ini</string>
+</resources>
