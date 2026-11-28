@@ -15,7 +15,6 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 data class DateOcrResult(
     val detectedDate: LocalDate?,
@@ -23,21 +22,18 @@ data class DateOcrResult(
     val allDetectedDates: List<LocalDate>,
     val dateCropBitmap: Bitmap?,
     val fullRecognizedText: String,
-    val isNearKeyword: Boolean
+    val isNearKeyword: Boolean,
+    val detectedRotationDegrees: Int = 0
 )
 
 /**
- * Enjin OCR Tulisan Tangan 4-Laluan (100% offline, ML Kit Text Recognition):
- * - Laluan 1: Imej asal penuh (elak kerosakan garisan pen biru halus)
- * - Laluan 2: Zum 2x jalur atas borang (0%–45%) — membesarkan tulisan tangan kecil
- * - Laluan 3: Penapis gelapkan dakwat pen (termasuk pen biru) pada jalur atas borang
- * - Laluan 4: Zum jalur bawah (65%–100%) jika tarikh terletak di ruang tandatangan bawah
- *
- * Parser pintar merangkumi:
- * - Penggabungan baris & blok sejajar (jika tulisan tarikh terpecah dua bahagian)
- * - Pemisah campuran (/, -, ., |, (), ruang kosong) & format "hb" / bulan Melayu & Inggeris
- * - Pemulihan garis miring '/' yang sering tersalah baca oleh OCR sebagai '1', 'l', 'I', atau '7'
- * - Format pendek dd/MM atau dd MMM (tanpa tahun) apabila bersebelahan kata kunci Tarikh/Date
+ * Enjin OCR Tulisan Tangan Auto-Orientasi 4-Arah (100% offline, ML Kit Text Recognition):
+ * - Menyemak 4 orientasi automatik (0°, 90°, 270°, 180°) supaya borang melintang/mengiring
+ *   yang ditangkap menegak tetap dibaca dengan tepat tanpa perlu pusing manual dahulu.
+ * - Berhenti serta-merta sebaik menjumpai padanan tarikh kukuh (pantas untuk borang biasa).
+ * - Jika tulisan tangan halus belum dikesan pada imej asal, enjin memilih orientasi terbaik
+ *   dan menjalankan laluan dakwat gelap + zum 2x pada orientasi tegak tersebut.
+ * - Keratan zoom tarikh sentiasa dipotong dalam keadaan TEGAK untuk mudah disemak mata pengguna.
  */
 object DateOcrEngine {
 
@@ -46,13 +42,21 @@ object DateOcrEngine {
         val rawText: String,
         val boundingBox: Rect?,
         val score: Int,
-        val nearKeyword: Boolean
+        val nearKeyword: Boolean,
+        val rotationDegrees: Int
     )
 
     private data class VisualLine(
         val text: String,
         val box: Rect?,
         val blockHasKeyword: Boolean
+    )
+
+    private data class OrientationProbe(
+        val rotationDegrees: Int,
+        val rawText: String,
+        val textQualityScore: Int,
+        val candidates: List<Candidate>
     )
 
     private val DATE_KEYWORDS = listOf(
@@ -84,8 +88,8 @@ object DateOcrEngine {
         """(?i)(?<!\d)([0-9OolI|!ZzSBGgqAT]{1,2})\s*(?:hb)?[\s/\-.,|_()]+([A-Za-z]{3,9})\.?[\s/\-.,|_()]+([0-9OolI|!ZzSBGgqAT]{2,4})(?!\d)"""
     )
 
-    // Corak 3: Fleksibel dd/MM/yyyy, dd-MM 26, dd | MM | 2026, dd)MM)26, dd hb MM 2026
-    // Sengaja kecualikan ':' supaya jam seperti 08:11:26 tidak pernah dianggap tarikh
+    // Corak 3: Fleksibel dd/MM/yyyy, dd/MM/yy, dd-MM 26, dd | MM | 2026, dd)MM)26
+    // Kecualikan ':' supaya jam 08:11:26 tidak pernah dianggap tarikh
     private val NUMERIC_DMY_FLEX_REGEX = Regex(
         """(?i)(?<!\d)([0-9OolI|!ZzSBGgqAT]{1,2})\s*(?:hb\s*)?[/\\\-.,|_()\s]+\s*([0-9OolI|!ZzSBGgq]{1,2})\s*[/\\\-.,|_()\s]+\s*(2[0O][2-3Z][0-9OolI|!ZzSBGgqAT]|[2-3Z][0-9OolI|!ZzSBGgqAT])(?!\d)"""
     )
@@ -98,7 +102,7 @@ object DateOcrEngine {
         """(?i)(?<!\d)([0-9OolI|!ZzSB]{1,2})\s*(?:hb)?[\s/\-.,|_]+([A-Za-z]{3,9})\.?(?![A-Za-z0-9])"""
     )
 
-    // Corak 5: Token angka rapat / garis miring tersalah baca jadi 1/l/I/7 (cth: 2811112026, 28111126, 28112026)
+    // Corak 5: Token angka rapat / garis miring tersalah baca jadi 1/l/I/7 (cth: 28111126, 2811112026)
     private val COMPACT_TOKEN_REGEX = Regex(
         """(?<!\d)([0-9OolI|!ZzSB/\\\-.,]{6,12})(?!\d)"""
     )
@@ -108,157 +112,209 @@ object DateOcrEngine {
         today: LocalDate = LocalDate.now()
     ): DateOcrResult = withContext(Dispatchers.Default) {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        val allCandidates = mutableListOf<Candidate>()
-        val collectedTexts = LinkedHashSet<String>()
+        val probes = mutableListOf<OrientationProbe>()
+        val orientationsToTry = listOf(0, 90, 270, 180)
 
         try {
-            // === LALUAN 1: Imej asal penuh (tanpa rosakkan dakwat pen halus) ===
-            val pass1Text = recognizer.process(InputImage.fromBitmap(sourceBitmap, 0)).await()
-            if (pass1Text.text.isNotBlank()) collectedTexts.add(pass1Text.text.trim())
-            allCandidates.addAll(
-                extractCandidates(
-                    visionText = pass1Text,
-                    sourceWidth = sourceBitmap.width,
-                    sourceHeight = sourceBitmap.height,
-                    coordScaleX = 1f,
-                    coordScaleY = 1f,
-                    yOffsetPx = 0,
-                    today = today
-                )
-            )
-
-            // Berhenti awal jika sudah jumpa tarikh yang sangat tepat (hari ini/semalam/esok)
-            if (!hasStrongRecentMatch(allCandidates, today)) {
-                // === LALUAN 2: Zum 2x jalur atas borang (0% hingga 46%) ===
-                val (topZoomBmp, topYOffset) = ImageCompressor.createUpscaledBandBitmap(
-                    sourceBitmap = sourceBitmap,
-                    topFraction = 0f,
-                    bottomFraction = 0.46f,
-                    targetWidthPx = 2200
-                )
+            // === FASA A: Imbas imej asal pada 4 orientasi (berhenti awal jika jumpa tarikh kukuh) ===
+            for (deg in orientationsToTry) {
+                val orientedBmp = if (deg == 0) sourceBitmap else ImageCompressor.rotateBitmap(sourceBitmap, deg)
                 try {
-                    val topH = (sourceBitmap.height * 0.46f).coerceAtLeast(1f)
-                    val sx = sourceBitmap.width.toFloat() / topZoomBmp.width.coerceAtLeast(1).toFloat()
-                    val sy = topH / topZoomBmp.height.coerceAtLeast(1).toFloat()
-
-                    val pass2Text = runCatching {
-                        recognizer.process(InputImage.fromBitmap(topZoomBmp, 0)).await()
+                    val visionText = runCatching {
+                        recognizer.process(InputImage.fromBitmap(orientedBmp, 0)).await()
                     }.onFailure { err ->
-                        AppErrorLogger.logWarn("OCR", "Laluan 2 (zum atas) gagal.", err)
+                        AppErrorLogger.logWarn("OCR", "Laluan orientasi ${deg}° gagal.", err)
                     }.getOrNull()
 
-                    if (pass2Text != null) {
-                        if (pass2Text.text.isNotBlank()) collectedTexts.add(pass2Text.text.trim())
-                        allCandidates.addAll(
-                            extractCandidates(
-                                visionText = pass2Text,
-                                sourceWidth = sourceBitmap.width,
-                                sourceHeight = sourceBitmap.height,
-                                coordScaleX = sx,
-                                coordScaleY = sy,
-                                yOffsetPx = topYOffset,
-                                today = today
+                    if (visionText != null) {
+                        val cands = extractCandidates(
+                            visionText = visionText,
+                            sourceWidth = orientedBmp.width,
+                            sourceHeight = orientedBmp.height,
+                            coordScaleX = 1f,
+                            coordScaleY = 1f,
+                            yOffsetPx = 0,
+                            rotationDegrees = deg,
+                            today = today
+                        )
+                        val qualityScore = scoreRecognizedTextQuality(visionText.text)
+                        probes.add(
+                            OrientationProbe(
+                                rotationDegrees = deg,
+                                rawText = visionText.text.trim(),
+                                textQualityScore = qualityScore,
+                                candidates = cands
                             )
                         )
-                    }
 
-                    // === LALUAN 3: Gelapkan dakwat pen (termasuk pen biru) pada jalur atas yang dizum ===
-                    if (!hasStrongRecentMatch(allCandidates, today)) {
-                        val darkTopBmp = ImageCompressor.createOcrDarkInkBitmap(topZoomBmp, maxDimensionPx = 2400)
-                        try {
-                            val sxDark = sourceBitmap.width.toFloat() / darkTopBmp.width.coerceAtLeast(1).toFloat()
-                            val syDark = topH / darkTopBmp.height.coerceAtLeast(1).toFloat()
-                            val pass3Text = runCatching {
-                                recognizer.process(InputImage.fromBitmap(darkTopBmp, 0)).await()
-                            }.onFailure { err ->
-                                AppErrorLogger.logWarn("OCR", "Laluan 3 (dakwat gelap atas) gagal.", err)
-                            }.getOrNull()
-
-                            if (pass3Text != null) {
-                                if (pass3Text.text.isNotBlank()) collectedTexts.add(pass3Text.text.trim())
-                                allCandidates.addAll(
-                                    extractCandidates(
-                                        visionText = pass3Text,
-                                        sourceWidth = sourceBitmap.width,
-                                        sourceHeight = sourceBitmap.height,
-                                        coordScaleX = sxDark,
-                                        coordScaleY = syDark,
-                                        yOffsetPx = topYOffset,
-                                        today = today
-                                    )
-                                )
-                            }
-                        } finally {
-                            darkTopBmp.recycle()
+                        // Jika sudah jumpa tarikh yang kukuh & munasabah (contoh 28/11/26 pada 90°), terus berhenti!
+                        if (hasStrongRecentMatch(cands, today)) {
+                            val best = chooseBestCandidate(cands, today)!!
+                            val crop = best.boundingBox?.let { cropDateRegion(orientedBmp, it) }
+                            return@withContext DateOcrResult(
+                                detectedDate = best.date,
+                                rawMatchedText = best.rawText,
+                                allDetectedDates = cands.map { it.date }.distinct(),
+                                dateCropBitmap = crop,
+                                fullRecognizedText = "[Orientasi OCR: ${deg}°]\n${visionText.text.trim()}",
+                                isNearKeyword = best.nearKeyword,
+                                detectedRotationDegrees = deg
+                            )
                         }
                     }
                 } finally {
-                    topZoomBmp.recycle()
+                    if (orientedBmp !== sourceBitmap) {
+                        orientedBmp.recycle()
+                    }
                 }
             }
 
-            // === LALUAN 4: Jika masih belum jumpa apa-apa tarikh, semak jalur bawah (62%–100%) ===
-            if (allCandidates.isEmpty()) {
-                val (bottomBmp, bottomYOffset) = ImageCompressor.createUpscaledBandBitmap(
-                    sourceBitmap = sourceBitmap,
-                    topFraction = 0.62f,
-                    bottomFraction = 1f,
-                    targetWidthPx = 2000
+            // === FASA B: Jika ada calon tarikh dari mana-mana orientasi (walaupun bukan hari ini/semalam/esok) ===
+            val allPhaseACandidates = probes.flatMap { it.candidates }
+            val bestOrientationDeg = when {
+                allPhaseACandidates.isNotEmpty() ->
+                    chooseBestCandidate(allPhaseACandidates, today)?.rotationDegrees ?: 0
+                else ->
+                    probes.maxByOrNull { it.textQualityScore }?.rotationDegrees ?: 0
+            }
+
+            // === FASA C: Laluan Dakwat Gelap + Zum 2x pada orientasi dokumen yang paling tegak ===
+            val uprightBmp = if (bestOrientationDeg == 0) {
+                sourceBitmap
+            } else {
+                ImageCompressor.rotateBitmap(sourceBitmap, bestOrientationDeg)
+            }
+
+            try {
+                val boostedCandidates = mutableListOf<Candidate>()
+                boostedCandidates.addAll(
+                    probes.firstOrNull { it.rotationDegrees == bestOrientationDeg }?.candidates.orEmpty()
                 )
-                try {
-                    val darkBottomBmp = ImageCompressor.createOcrDarkInkBitmap(bottomBmp, maxDimensionPx = 2200)
+                val extraTexts = LinkedHashSet<String>()
+                probes.firstOrNull { it.rotationDegrees == bestOrientationDeg }?.rawText
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { extraTexts.add(it) }
+
+                if (boostedCandidates.isEmpty() || !hasStrongRecentMatch(boostedCandidates, today)) {
+                    // C1: Penapis dakwat gelap (termasuk pen biru) penuh
+                    val darkFull = ImageCompressor.createOcrDarkInkBitmap(uprightBmp, maxDimensionPx = 2200)
                     try {
-                        val bottomH = (sourceBitmap.height - bottomYOffset).coerceAtLeast(1).toFloat()
-                        val sx = sourceBitmap.width.toFloat() / darkBottomBmp.width.coerceAtLeast(1).toFloat()
-                        val sy = bottomH / darkBottomBmp.height.coerceAtLeast(1).toFloat()
-                        val pass4Text = runCatching {
-                            recognizer.process(InputImage.fromBitmap(darkBottomBmp, 0)).await()
+                        val sx = uprightBmp.width.toFloat() / darkFull.width.coerceAtLeast(1).toFloat()
+                        val sy = uprightBmp.height.toFloat() / darkFull.height.coerceAtLeast(1).toFloat()
+                        val darkText = runCatching {
+                            recognizer.process(InputImage.fromBitmap(darkFull, 0)).await()
                         }.getOrNull()
 
-                        if (pass4Text != null) {
-                            if (pass4Text.text.isNotBlank()) collectedTexts.add(pass4Text.text.trim())
-                            allCandidates.addAll(
+                        if (darkText != null) {
+                            if (darkText.text.isNotBlank()) extraTexts.add(darkText.text.trim())
+                            boostedCandidates.addAll(
                                 extractCandidates(
-                                    visionText = pass4Text,
-                                    sourceWidth = sourceBitmap.width,
-                                    sourceHeight = sourceBitmap.height,
+                                    visionText = darkText,
+                                    sourceWidth = uprightBmp.width,
+                                    sourceHeight = uprightBmp.height,
                                     coordScaleX = sx,
                                     coordScaleY = sy,
-                                    yOffsetPx = bottomYOffset,
+                                    yOffsetPx = 0,
+                                    rotationDegrees = bestOrientationDeg,
                                     today = today
                                 )
                             )
                         }
                     } finally {
-                        darkBottomBmp.recycle()
+                        darkFull.recycle()
                     }
-                } finally {
-                    bottomBmp.recycle()
+                }
+
+                // C2: Jika masih kosong, zum 2x jalur atas (0%-50%) dan jalur bawah (45%-100%)
+                if (boostedCandidates.isEmpty()) {
+                    val bands = listOf(0f to 0.52f, 0.48f to 1f)
+                    for ((topF, botF) in bands) {
+                        val (bandBmp, yOff) = ImageCompressor.createUpscaledBandBitmap(
+                            sourceBitmap = uprightBmp,
+                            topFraction = topF,
+                            bottomFraction = botF,
+                            targetWidthPx = 2200
+                        )
+                        try {
+                            val darkBand = ImageCompressor.createOcrDarkInkBitmap(bandBmp, maxDimensionPx = 2400)
+                            try {
+                                val origBandH = (uprightBmp.height * (botF - topF)).coerceAtLeast(1f)
+                                val sx = uprightBmp.width.toFloat() / darkBand.width.coerceAtLeast(1).toFloat()
+                                val sy = origBandH / darkBand.height.coerceAtLeast(1).toFloat()
+                                val bandText = runCatching {
+                                    recognizer.process(InputImage.fromBitmap(darkBand, 0)).await()
+                                }.getOrNull()
+
+                                if (bandText != null) {
+                                    if (bandText.text.isNotBlank()) extraTexts.add(bandText.text.trim())
+                                    boostedCandidates.addAll(
+                                        extractCandidates(
+                                            visionText = bandText,
+                                            sourceWidth = uprightBmp.width,
+                                            sourceHeight = uprightBmp.height,
+                                            coordScaleX = sx,
+                                            coordScaleY = sy,
+                                            yOffsetPx = yOff,
+                                            rotationDegrees = bestOrientationDeg,
+                                            today = today
+                                        )
+                                    )
+                                }
+                            } finally {
+                                darkBand.recycle()
+                            }
+                        } finally {
+                            bandBmp.recycle()
+                        }
+                        if (boostedCandidates.isNotEmpty()) break
+                    }
+                }
+
+                val combinedCandidates = (boostedCandidates + allPhaseACandidates)
+                val best = chooseBestCandidate(combinedCandidates, today)
+                val crop = if (best != null && best.rotationDegrees == bestOrientationDeg) {
+                    best.boundingBox?.let { cropDateRegion(uprightBmp, it) }
+                } else if (best != null) {
+                    val bestOrientBmp = if (best.rotationDegrees == 0) {
+                        sourceBitmap
+                    } else {
+                        ImageCompressor.rotateBitmap(sourceBitmap, best.rotationDegrees)
+                    }
+                    try {
+                        best.boundingBox?.let { cropDateRegion(bestOrientBmp, it) }
+                    } finally {
+                        if (bestOrientBmp !== sourceBitmap) bestOrientBmp.recycle()
+                    }
+                } else {
+                    null
+                }
+
+                val finalText = buildString {
+                    append("[Orientasi OCR terbaik: ${bestOrientationDeg}°]\n")
+                    append(extraTexts.joinToString("\n---\n"))
+                }.trim()
+
+                if (extraTexts.isEmpty()) {
+                    AppErrorLogger.logWarn(
+                        "OCR",
+                        "ML Kit memulangkan teks kosong pada semua 4 orientasi (${sourceBitmap.width}x${sourceBitmap.height}px)."
+                    )
+                }
+
+                DateOcrResult(
+                    detectedDate = best?.date,
+                    rawMatchedText = best?.rawText,
+                    allDetectedDates = combinedCandidates.map { it.date }.distinct(),
+                    dateCropBitmap = crop,
+                    fullRecognizedText = finalText,
+                    isNearKeyword = best?.nearKeyword ?: false,
+                    detectedRotationDegrees = best?.rotationDegrees ?: bestOrientationDeg
+                )
+            } finally {
+                if (uprightBmp !== sourceBitmap) {
+                    uprightBmp.recycle()
                 }
             }
-
-            val combinedFullText = collectedTexts.joinToString("\n---\n")
-            if (combinedFullText.isBlank()) {
-                AppErrorLogger.logWarn(
-                    "OCR",
-                    "ML Kit memulangkan teks kosong bagi imej ${sourceBitmap.width}x${sourceBitmap.height}px. " +
-                        "Pastikan gambar tidak terlalu kabur dan modul OCR Google Play Services sedia."
-                )
-            }
-
-            val best = chooseBestCandidate(allCandidates, today)
-            val crop = best?.boundingBox?.let { rect ->
-                cropDateRegion(sourceBitmap, rect)
-            }
-
-            DateOcrResult(
-                detectedDate = best?.date,
-                rawMatchedText = best?.rawText,
-                allDetectedDates = allCandidates.map { it.date }.distinct(),
-                dateCropBitmap = crop,
-                fullRecognizedText = combinedFullText,
-                isNearKeyword = best?.nearKeyword ?: false
-            )
         } catch (e: Exception) {
             AppErrorLogger.logError("OCR", "Gagal menjalankan OCR tarikh pada imej dokumen.", e)
             DateOcrResult(
@@ -267,11 +323,24 @@ object DateOcrEngine {
                 allDetectedDates = emptyList(),
                 dateCropBitmap = null,
                 fullRecognizedText = "",
-                isNearKeyword = false
+                isNearKeyword = false,
+                detectedRotationDegrees = 0
             )
         } finally {
             runCatching { recognizer.close() }
         }
+    }
+
+    private fun scoreRecognizedTextQuality(rawText: String): Int {
+        if (rawText.isBlank()) return 0
+        val lower = rawText.lowercase(Locale.ENGLISH)
+        val alphaNumCount = rawText.count { it.isLetterOrDigit() }
+        val wordCount = rawText.split(Regex("\\s+")).count { it.length >= 3 }
+        var bonus = 0
+        for (kw in DATE_KEYWORDS) {
+            if (lower.contains(kw)) bonus += 80
+        }
+        return alphaNumCount + (wordCount * 8) + bonus
     }
 
     private fun hasStrongRecentMatch(candidates: List<Candidate>, today: LocalDate): Boolean {
@@ -288,6 +357,7 @@ object DateOcrEngine {
         coordScaleX: Float,
         coordScaleY: Float,
         yOffsetPx: Int,
+        rotationDegrees: Int,
         today: LocalDate
     ): List<Candidate> {
         val results = mutableListOf<Candidate>()
@@ -303,7 +373,6 @@ object DateOcrEngine {
             )
         }
 
-        // 1. Imbas setiap baris individu & juga keseluruhan teks blok (jika tarikh terpecah 2 baris)
         for (block in visionText.textBlocks) {
             val blockTextJoined = block.text.replace('\n', ' ').trim()
             val blockLower = blockTextJoined.lowercase(Locale.ENGLISH)
@@ -327,12 +396,12 @@ object DateOcrEngine {
                     nearKeyword = nearKeyword,
                     lineHasKeyword = lineHasKeyword,
                     inTopZone = inTopZone,
+                    rotationDegrees = rotationDegrees,
                     today = today,
                     out = results
                 )
             }
 
-            // Semak teks blok penuh (menggabungkan baris yang terpecah seperti "Tarikh: 28/" + "11/2026")
             if (block.lines.size >= 2 && blockTextJoined.length >= 5) {
                 val inTopZone = blockBox != null && blockBox.top <= topZoneLimit
                 collectParsedCandidates(
@@ -341,13 +410,13 @@ object DateOcrEngine {
                     nearKeyword = blockHasKeyword,
                     lineHasKeyword = blockHasKeyword,
                     inTopZone = inTopZone,
+                    rotationDegrees = rotationDegrees,
                     today = today,
                     out = results
                 )
             }
         }
 
-        // 2. Penggabungan baris sejajar secara mendatar (jika "Tarikh:" dan "28 / 11 / 26" berada dalam 2 blok berasingan)
         val mergedRows = mergeHorizontallyAlignedLines(visualLines)
         for (row in mergedRows) {
             val rowLower = row.text.lowercase(Locale.ENGLISH)
@@ -359,6 +428,7 @@ object DateOcrEngine {
                 nearKeyword = rowHasKeyword,
                 lineHasKeyword = rowHasKeyword,
                 inTopZone = inTopZone,
+                rotationDegrees = rotationDegrees,
                 today = today,
                 out = results
             )
@@ -374,7 +444,7 @@ object DateOcrEngine {
         val groups = mutableListOf<MutableList<VisualLine>>()
         for (line in withBox) {
             val b = line.box!!
-            val lineH = (b.height()).coerceAtLeast(16)
+            val lineH = b.height().coerceAtLeast(16)
             val targetGroup = groups.firstOrNull { grp ->
                 val ref = grp.first().box!!
                 val refH = ref.height().coerceAtLeast(16)
@@ -411,6 +481,7 @@ object DateOcrEngine {
         nearKeyword: Boolean,
         lineHasKeyword: Boolean,
         inTopZone: Boolean,
+        rotationDegrees: Int,
         today: LocalDate,
         out: MutableList<Candidate>
     ) {
@@ -433,7 +504,8 @@ object DateOcrEngine {
                     rawText = matchedRaw,
                     boundingBox = box,
                     score = score,
-                    nearKeyword = nearKeyword
+                    nearKeyword = nearKeyword,
+                    rotationDegrees = rotationDegrees
                 )
             )
         }
@@ -447,7 +519,12 @@ object DateOcrEngine {
             return todayMatches.maxByOrNull { it.score }
         }
 
-        return candidates.maxByOrNull { it.score }
+        // Jika tarikh yang sama muncul berkali-kali atas borang (contohnya dalam jadual 3 baris + ruang tandatangan),
+        // tambah bonus kekerapan supaya tarikh dominan menang mengatasi salah baca tunggal.
+        val frequencyByDate = candidates.groupingBy { it.date }.eachCount()
+        return candidates.maxByOrNull { c ->
+            c.score + ((frequencyByDate[c.date] ?: 1) - 1) * 25
+        }
     }
 
     private fun computeCandidateScore(
@@ -460,12 +537,12 @@ object DateOcrEngine {
         var score = 0
         if (lineHasKeyword) score += 55
         else if (blockHasKeyword) score += 30
-        if (inTopZone) score += 30
+        if (inTopZone) score += 25
 
         val dayDiff = abs(ChronoUnit.DAYS.between(today, date))
         score += when {
             dayDiff == 0L -> 125
-            dayDiff == 1L -> 75 // Semalam atau Esok (Gambar Awal)
+            dayDiff == 1L -> 75
             dayDiff <= 7L -> 48
             dayDiff <= 35L -> 22
             dayDiff <= 366L -> 5
@@ -481,7 +558,6 @@ object DateOcrEngine {
     ): List<Pair<LocalDate, String>> {
         val found = mutableListOf<Pair<LocalDate, String>>()
 
-        // 1. Format ISO: yyyy-MM-dd
         NUMERIC_ISO_REGEX.findAll(text).forEach { m ->
             val y = repairDigits(m.groupValues[1])?.toIntOrNull()
             val mo = repairDigits(m.groupValues[2])?.toIntOrNull()
@@ -489,7 +565,6 @@ object DateOcrEngine {
             buildValidDate(y, mo, d)?.let { found.add(it to m.value.trim()) }
         }
 
-        // 2. Format nama bulan: 28 Nov 2026 / 28hb Ogos 26
         NAMED_MONTH_REGEX.findAll(text).forEach { m ->
             val d = repairDigits(m.groupValues[1])?.toIntOrNull()
             val monthKey = m.groupValues[2].lowercase(Locale.ENGLISH).trimEnd('.')
@@ -498,7 +573,6 @@ object DateOcrEngine {
             buildValidDate(y, mo, d)?.let { found.add(it to m.value.trim()) }
         }
 
-        // 3. Format nombor Malaysia fleksibel (terima pemisah campuran /, -, ., |, (), ruang kosong)
         NUMERIC_DMY_FLEX_REGEX.findAll(text).forEach { m ->
             val part1 = repairDigits(m.groupValues[1])?.toIntOrNull()
             val part2 = repairDigits(m.groupValues[2])?.toIntOrNull()
@@ -513,7 +587,6 @@ object DateOcrEngine {
             date?.let { found.add(it to m.value.trim()) }
         }
 
-        // 4. Pemulihan garis miring '/' yang dibaca OCR sebagai '1'/'l'/'I'/'7' atau nombor rapat (cth: 2811112026, 281126)
         if (found.isEmpty()) {
             COMPACT_TOKEN_REGEX.findAll(text).forEach { m ->
                 recoverSlashMisreadOrCompactDate(m.groupValues[1], today, nearKeyword)?.let { date ->
@@ -522,7 +595,6 @@ object DateOcrEngine {
             }
         }
 
-        // 5. Tarikh pendek tanpa tahun (cth: "Tarikh: 28/11" atau "Tarikh: 28 Nov") — hanya jika dekat kata kunci
         if (found.isEmpty() && nearKeyword) {
             SHORT_DM_NAMED_REGEX.findAll(text).forEach { m ->
                 val d = repairDigits(m.groupValues[1])?.toIntOrNull()
@@ -542,27 +614,18 @@ object DateOcrEngine {
         return found.distinctBy { it.first }
     }
 
-    /**
-     * Memulihkan kes lazim tulisan tangan apabila garis miring '/' tersalah baca sebagai '1', 'l', 'I', atau '7'
-     * (contoh: "28/11/2026" dibaca "2811112026", "28/11/26" dibaca "28111126" atau "28111/26")
-     * serta format rapat ddMMyyyy / ddMMyy.
-     * Hanya menerima tarikh dalam julat munasabah (±45 hari, atau ±365 hari jika dekat kata kunci)
-     * supaya tidak pernah tersilap tangkap nombor telefon atau siri borang.
-     */
     private fun recoverSlashMisreadOrCompactDate(
         rawToken: String,
         today: LocalDate,
         nearKeyword: Boolean
     ): LocalDate? {
         val cleaned = rawToken.trim()
-        // Abaikan nombor telefon Malaysia (01X...)
         if (cleaned.startsWith("01") && cleaned.length >= 9) return null
 
         val digitsOnly = repairDigits(cleaned.filter { it !in "/\\-.,|() " }) ?: return null
         val maxAllowedDiff = if (nearKeyword) 180L else 45L
         val validMatches = mutableListOf<LocalDate>()
 
-        // Kes A: Format rapat tepat 8 digit (ddMMyyyy) atau 6 digit (ddMMyy)
         if (digitsOnly.length == 8) {
             val d = digitsOnly.substring(0, 2).toIntOrNull()
             val mo = digitsOnly.substring(2, 4).toIntOrNull()
@@ -575,7 +638,6 @@ object DateOcrEngine {
             buildValidDate(y, mo, d)?.let { validMatches.add(it) }
         }
 
-        // Kes B: Cuba anggap 1 atau 2 aksara ('1' atau '7') sebagai pemisah '/' yang tersalah baca
         if (digitsOnly.length in 7..10) {
             val sepIndices = digitsOnly.indices.filter { idx ->
                 idx in 1 until (digitsOnly.length - 2) && (digitsOnly[idx] == '1' || digitsOnly[idx] == '7')

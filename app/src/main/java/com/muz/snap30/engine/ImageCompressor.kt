@@ -41,8 +41,8 @@ data class CompressedImageResult(
 /**
  * Enjin pemprosesan & mampatan gambar native Android (ImageDecoder + Skia / libjpeg-turbo).
  * Mengurus nyahkod selamat untuk URI Photo Picker Android 13+ (picker_get_content),
- * format HEIC/HEIF/WebP/AVIF/JPEG/PNG, pembetulan orientasi EXIF, 3 penapis dokumen,
- * pra-proses gelapkan dakwat pen untuk OCR tulisan tangan, serta gabung banyak hari ke 1 PDF.
+ * format HEIC/HEIF/WebP/AVIF/JPEG/PNG, pembetulan orientasi EXIF, putaran 90/180/270 darjah,
+ * 3 penapis dokumen, pra-proses dakwat pen untuk OCR, serta gabung banyak hari ke 1 PDF.
  */
 object ImageCompressor {
 
@@ -101,6 +101,16 @@ object ImageCompressor {
         } finally {
             tempCopyFile?.let { runCatching { it.delete() } }
         }
+    }
+
+    /**
+     * Pusingkan bitmap mengikut arah jam (90, 180, atau 270 darjah).
+     */
+    fun rotateBitmap(source: Bitmap, degreesClockwise: Int): Bitmap {
+        val norm = ((degreesClockwise % 360) + 360) % 360
+        if (norm == 0) return source
+        val matrix = Matrix().apply { postRotate(norm.toFloat()) }
+        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
     }
 
     private fun copyUriOnceToTempFile(
@@ -255,10 +265,6 @@ object ImageCompressor {
         )
     }
 
-    /**
-     * Pra-proses khas tulisan tangan untuk OCR:
-     * Gelapkan sedikit dakwat pen (termasuk pen biru nipis) tanpa memudarkannya ke putih.
-     */
     fun createOcrContrastBitmap(sourceBitmap: Bitmap): Bitmap {
         return createOcrDarkInkBitmap(sourceBitmap, maxDimensionPx = 2200)
     }
@@ -268,7 +274,6 @@ object ImageCompressor {
         val out = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
 
-        // Gunakan pemberat saluran merah lebih tinggi supaya dakwat pen BIRU kelihatan jauh lebih gelap & jelas
         val blueInkToDarkGray = ColorMatrix(
             floatArrayOf(
                 0.55f, 0.35f, 0.10f, 0f, 0f,
@@ -277,7 +282,6 @@ object ImageCompressor {
                 0f, 0f, 0f, 1f, 0f
             )
         )
-        // Kontras sederhana + sedikit gelapkan midtone (-18f) supaya garisan pen halus tidak hilang
         val contrast = 1.42f
         val translate = (-0.5f * contrast + 0.5f) * 255f - 18f
         val contrastMatrix = ColorMatrix(
@@ -300,10 +304,6 @@ object ImageCompressor {
         return out
     }
 
-    /**
-     * Potong jalur mendatar (contoh: bahagian atas 45% atau bawah 35% borang) dan besarkan
-     * supaya tulisan tangan kecil menjadi 1.5x-2x lebih besar untuk dibaca oleh ML Kit.
-     */
     fun createUpscaledBandBitmap(
         sourceBitmap: Bitmap,
         topFraction: Float,

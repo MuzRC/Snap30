@@ -229,8 +229,6 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
         _viewingRecord.value = record
     }
 
-    // --- Mod Tekan Lama (Multi-Select di Grid) ---
-
     fun toggleDateSelection(date: LocalDate) {
         val current = _selectedDates.value
         _selectedDates.value = if (date in current) current - date else current + date
@@ -239,8 +237,6 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
     fun clearDateSelection() {
         _selectedDates.value = emptySet()
     }
-
-    // --- Pemprosesan Gambar Selepas Scan / Import ---
 
     fun handleCapturedImageUri(uri: Uri) {
         viewModelScope.launch {
@@ -278,6 +274,7 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                     isSaving = false
                 )
 
+                // Jalankan OCR auto-orientasi 4-arah (0°, 90°, 270°, 180°)
                 val ocrResult = DateOcrEngine.detectDate(sourceBmp, today)
                 val evaluation = when {
                     ocrResult.detectedDate != null ->
@@ -289,16 +286,74 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 preferredTargetDate = null
 
-                _pendingPreview.value = _pendingPreview.value?.copy(
-                    ocrResult = ocrResult,
-                    evaluation = evaluation,
-                    isAnalyzingOcr = false
-                )
+                // Jika dokumen dikesan melintang/mengiring (90°, 180°, 270°), auto-tegakkan pratonton supaya kemas disimpan
+                val detectedRot = ocrResult.detectedRotationDegrees
+                if (detectedRot != 0) {
+                    val rotatedSrc = withContext(Dispatchers.Default) {
+                        ImageCompressor.rotateBitmap(sourceBmp, detectedRot)
+                    }
+                    val currentFilter = _pendingPreview.value?.filterMode ?: ImageFilterMode.ASAL
+                    val rotatedComp = withContext(Dispatchers.Default) {
+                        ImageCompressor.prepareCompressedPreview(rotatedSrc, quality, currentFilter)
+                    }
+                    _pendingPreview.value = _pendingPreview.value?.copy(
+                        sourceBitmap = rotatedSrc,
+                        previewBitmap = rotatedComp.previewBitmap,
+                        jpegBytes = rotatedComp.jpegBytes,
+                        imageWidth = rotatedComp.width,
+                        imageHeight = rotatedComp.height,
+                        ocrResult = ocrResult,
+                        evaluation = evaluation,
+                        isAnalyzingOcr = false
+                    )
+                } else {
+                    _pendingPreview.value = _pendingPreview.value?.copy(
+                        ocrResult = ocrResult,
+                        evaluation = evaluation,
+                        isAnalyzingOcr = false
+                    )
+                }
             } catch (e: Exception) {
                 AppErrorLogger.logError("IMAGE", "Ralat memproses gambar yang baru discan/diimport.", e)
                 showMessage("Ralat memproses gambar: ${e.localizedMessage ?: "Sila cuba lagi."}")
             } finally {
                 _isDecodingScan.value = false
+            }
+        }
+    }
+
+    /**
+     * Pusing gambar pratonton 90 darjah mengikut arah jam (manual oleh pengguna).
+     */
+    fun rotatePreview90() {
+        val current = _pendingPreview.value ?: return
+        if (current.isReprocessing || current.isSaving) return
+
+        viewModelScope.launch {
+            _pendingPreview.value = current.copy(isReprocessing = true)
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    val rotatedSource = ImageCompressor.rotateBitmap(current.sourceBitmap, 90)
+                    val compressed = ImageCompressor.prepareCompressedPreview(
+                        sourceBitmap = rotatedSource,
+                        quality = current.quality,
+                        filterMode = current.filterMode
+                    )
+                    rotatedSource to compressed
+                }
+            }.onSuccess { (rotatedSource, compressed) ->
+                _pendingPreview.value = _pendingPreview.value?.copy(
+                    sourceBitmap = rotatedSource,
+                    previewBitmap = compressed.previewBitmap,
+                    jpegBytes = compressed.jpegBytes,
+                    imageWidth = compressed.width,
+                    imageHeight = compressed.height,
+                    isReprocessing = false
+                )
+            }.onFailure { err ->
+                AppErrorLogger.logError("IMAGE", "Gagal memusingkan gambar pratonton 90 darjah.", err)
+                _pendingPreview.value = _pendingPreview.value?.copy(isReprocessing = false)
+                showMessage("Gagal memusingkan gambar.")
             }
         }
     }
@@ -385,8 +440,6 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
         _pendingPreview.value = null
     }
 
-    // --- Tindakan Atas Rekod Tersimpan ---
-
     fun togglePin(date: LocalDate) {
         viewModelScope.launch(Dispatchers.IO) {
             val isPinned = repository.togglePin(date)
@@ -445,8 +498,6 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Export ZIP & Gabung PDF ---
-
     fun exportZipToStream(dates: List<LocalDate>, outputStream: OutputStream) {
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching {
@@ -492,8 +543,6 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Tetapan ---
-
     fun setCompressQuality(quality: CompressQuality) {
         settingsStore.setCompressQuality(quality)
     }
@@ -520,8 +569,6 @@ class Snap30ViewModel(application: Application) : AndroidViewModel(application) 
             else "Kunci App dimatikan."
         )
     }
-
-    // --- Semak & Muat Turun Update Manual ---
 
     fun checkForUpdateManual() {
         viewModelScope.launch {

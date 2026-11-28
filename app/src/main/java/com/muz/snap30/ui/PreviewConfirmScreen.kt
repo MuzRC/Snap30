@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
@@ -93,6 +94,7 @@ import java.util.Locale
 fun PreviewConfirmScreen(
     preview: PendingScanPreview,
     onSelectFilter: (ImageFilterMode) -> Unit,
+    onRotate90: () -> Unit,
     onNoteChange: (String) -> Unit,
     onSelectManualDate: (LocalDate) -> Unit,
     onConfirmSave: (LocalDate) -> Unit,
@@ -150,6 +152,12 @@ fun PreviewConfirmScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                IconButton(
+                    onClick = onRotate90,
+                    enabled = !preview.isReprocessing && !preview.isSaving
+                ) {
+                    Icon(Icons.Rounded.RotateRight, contentDescription = "Pusing 90°")
+                }
                 TextButton(onClick = onRescan) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -206,7 +214,7 @@ fun PreviewConfirmScreen(
                                 strokeWidth = 2.dp,
                                 color = Color.White
                             )
-                            Text("Menapis...", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                            Text("Memproses...", color = Color.White, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -284,7 +292,7 @@ fun PreviewConfirmScreen(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.2.dp)
                             Text(
-                                text = "Menyemak haribulan tulisan tangan dalam dokumen...",
+                                text = "Menyemak haribulan tulisan tangan (auto-orientasi 4 arah)...",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium
                             )
@@ -355,7 +363,6 @@ fun PreviewConfirmScreen(
                                 }
                             }
 
-                            // Pautan diagnostik ringkas: lihat teks sebenar yang dibaca oleh OCR
                             val rawOcr = preview.ocrResult?.fullRecognizedText.orEmpty()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

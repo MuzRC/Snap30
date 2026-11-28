@@ -161,6 +161,7 @@ class MainActivity : AppCompatActivity() {
                         PreviewConfirmScreen(
                             preview = pendingPreview!!,
                             onSelectFilter = { viewModel.applyPreviewFilter(it) },
+                            onRotate90 = { viewModel.rotatePreview90() },
                             onNoteChange = { viewModel.updatePreviewNote(it) },
                             onSelectManualDate = { viewModel.selectManualDateInPreview(it) },
                             onConfirmSave = { targetDate -> viewModel.confirmSavePreview(targetDate) },
@@ -334,8 +335,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // --- Pelancaran Pengimbas & Import ---
-
     private fun launchDocumentScanner(preferredDate: LocalDate?) {
         viewModel.setPreferredTargetDate(preferredDate)
         lifecycleScope.launch {
@@ -362,8 +361,6 @@ class MainActivity : AppCompatActivity() {
             viewModel.showMessage("Gagal membuka galeri.")
         }
     }
-
-    // --- Export ZIP & Kongsi Fail ---
 
     private fun startZipExport(dates: List<LocalDate>, prefix: String) {
         pendingZipDates = dates
@@ -453,8 +450,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // --- Kebenaran Sistem ---
-
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -513,8 +508,6 @@ class MainActivity : AppCompatActivity() {
             AppErrorLogger.logWarn("SETTINGS", "Gagal membuka tetapan Install Unknown Apps.", err)
         }
     }
-
-    // --- Kunci Biometrik / PIN Peranti ---
 
     private fun canUseDeviceAuth(): Boolean {
         val bm = BiometricManager.from(this)
