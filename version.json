@@ -1,12 +1,12 @@
 {
-  "versionCode": 28,
-  "versionName": "1.0.28",
-  "latestVersion": "1.0.28",
-  "fileName": "Snap30-v1.0.28-signed.apk",
-  "apkUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.28/Snap30-v1.0.28-signed.apk",
-  "downloadUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.28/Snap30-v1.0.28-signed.apk",
+  "versionCode": 30,
+  "versionName": "1.0.30",
+  "latestVersion": "1.0.30",
+  "fileName": "Snap30-v1.0.30-signed.apk",
+  "apkUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.30/Snap30-v1.0.30-signed.apk",
+  "downloadUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.30/Snap30-v1.0.30-signed.apk",
   "size": 2771274,
-  "sha256": "0eaad021f6e53b2f3e6c9aa42c1717496185db5e50ee7df3d1ec7b015179ce43",
-  "releaseNotes": "- Add files via upload\n- chore: kemaskini version.json ke v1.0.26 (build 26) [skip ci]",
+  "sha256": "2bba84c38b94cea852e17055d2139273845d85a77209535b36e82a5fb17817e5",
+  "releaseNotes": "- Prestasi aplikasi dipertingkatkan dan menjadi lebih pantas dengan teknologi pintar terkini.\n- Memperkenalkan kemas kini versi terbaru (v1.0.28) untuk pengalaman pengguna yang lebih lancar dan stabil.",
   "updatedAt": "2026-11-29"
 }
