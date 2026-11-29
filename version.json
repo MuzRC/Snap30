@@ -1,12 +1,12 @@
 {
-  "versionCode": 26,
-  "versionName": "1.0.26",
-  "latestVersion": "1.0.26",
-  "fileName": "Snap30-v1.0.26-signed.apk",
-  "apkUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.26/Snap30-v1.0.26-signed.apk",
-  "downloadUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.26/Snap30-v1.0.26-signed.apk",
-  "size": 2754890,
-  "sha256": "5d7e8b901502b0145d1a54af91e7c0ea2328dfe52b4cc4b4be0e9937be79eec4",
-  "releaseNotes": "- Add files via upload\n- chore: kemaskini version.json ke v1.0.24 (build 24) [skip ci]",
-  "updatedAt": "2026-11-28"
+  "versionCode": 28,
+  "versionName": "1.0.28",
+  "latestVersion": "1.0.28",
+  "fileName": "Snap30-v1.0.28-signed.apk",
+  "apkUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.28/Snap30-v1.0.28-signed.apk",
+  "downloadUrl": "https://github.com/MuzRC/Snap30/releases/download/v1.0.28/Snap30-v1.0.28-signed.apk",
+  "size": 2771274,
+  "sha256": "0eaad021f6e53b2f3e6c9aa42c1717496185db5e50ee7df3d1ec7b015179ce43",
+  "releaseNotes": "- Add files via upload\n- chore: kemaskini version.json ke v1.0.26 (build 26) [skip ci]",
+  "updatedAt": "2026-11-29"
 }
